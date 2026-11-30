@@ -133,7 +133,7 @@ if (checkWidgetNameInDashboard($link, $_REQUEST['name_w'], $_REQUEST['id_dashboa
         $(document).on('resizeHighchart_' + widgetName, function (event)
         {
             showHeader = event.showHeader;
-            $('#<?= str_replace('.', '_', str_replace('-', '_', $_REQUEST['name_w'])) ?>_chartContainer').highcharts().reflow();
+            SnapChart.resize('#<?= str_replace('.', '_', str_replace('-', '_', $_REQUEST['name_w'])) ?>_chartContainer'); // patches-echarts: was .highcharts().reflow()
         });
         $("#" + widgetName).hover(function ()
         {
@@ -1721,6 +1721,249 @@ if (checkWidgetNameInDashboard($link, $_REQUEST['name_w'], $_REQUEST['id_dashboa
             }
         }
 
+        // --- patches-echarts (Phase 3): Highcharts or ECharts, chosen per widget ---
+        var chartLibraryDefault = "<?= (isset($chartLibraryDefault) && $chartLibraryDefault === 'echarts') ? 'echarts' : 'highcharts' ?>";
+
+        function ttcChartLibrary() {
+            return SnapChart.resolveLibrary(styleParameters ? styleParameters.chartLibrary : null, chartLibraryDefault, true);
+        }
+
+        // Highcharts.dateFormat when Highcharts is loaded, else the same output with ECharts (UTC, like Highcharts).
+        function ttcDateFormat(format, ts) {
+            if (window.Highcharts && typeof Highcharts.dateFormat === 'function') {
+                return Highcharts.dateFormat(format, ts);
+            }
+            var map = {'%A': '{eeee}', '%a': '{ee}', '%b': '{MMM}', '%d': '{dd}', '%e': '{d}', '%Y': '{yyyy}', '%H': '{HH}', '%M': '{mm}', '%S': '{ss}'};
+            return echarts.time.format(ts, format.replace(/%[AabdeYHMS]/g, function (k) { return map[k]; }), true);
+        }
+
+        // Tooltip formatter, shared by Highcharts and ECharts (unchanged code, "Previous" dates shifted back).
+        var ttcTooltipFormatter = function () {
+                            var val2 = ttcDateFormat('%a %d %b %H:%M:%S', this.x);
+                            var valX = new Date(this.x);
+                            var nameSerie = this.series.name;
+                            var mod = range;
+                            if (nameSerie === 'Previous')
+                            {
+                                if (mod === '1/DAY')
+                                {
+                                    valueAtt = valX.getDate();
+                                    valuePrec = valX.getDate() - 1;
+                                    valX.setDate(valuePrec);
+                                } else if (mod === '30/DAY')
+                                {
+                                   if (timeRangeCompare === "same month prev year - day 1") {
+                                       valueAtt = valX.getFullYear();
+                                       valuePrec = valX.getFullYear() - 1;
+                                       valX.setYear(valuePrec);
+                                   }else {
+                                       valueAtt = valX.getMonth();
+                                       valuePrec = valX.getMonth() - 1;
+                                       valX.setMonth(valuePrec);
+                                   }
+                                    
+                                } else if (mod === '7/DAY')
+                                {
+                                    valueAtt = valX.getDate();
+                                    valuePrec = valX.getDate() - 7;
+                                    valX.setDate(valuePrec);
+                                } else if (mod === '180/DAY')
+                                {
+                                    if ((timeRangeCompare === "same 6 months of prev year - day 1" || timeRangeCompare === "same 6 months of prev year - day 1 month 1 or 7") && sm_based=='no') {
+                                       valueAtt = valX.getFullYear();
+                                       valuePrec = valX.getFullYear() - 1;
+                                       valX.setYear(valuePrec);
+                                   }else {
+                                       valueAtt = valX.getDate();
+                                       valuePrec = valX.getDate() - 180;
+                                       valX.setDate(valuePrec);
+                                   }
+                                    
+                                } else if (mod === '365/DAY')
+                                {
+                                    valueAtt = valX.getFullYear();
+                                    valuePrec = valX.getFullYear() - 1;
+                                    valX.setYear(valuePrec);
+                                } else if (mod === '730/DAY')
+                                {
+                                    valueAtt = valX.getFullYear();
+                                    valuePrec = valX.getFullYear() - 2;
+                                    valX.setYear(valuePrec);
+                                } else if (mod === '3650/DAY')
+                                {
+                                    valueAtt = valX.getFullYear();
+                                    valuePrec = valX.getFullYear() - 10;
+                                    valX.setYear(valuePrec);
+                                } else if (mod === '4/HOUR')
+                                {
+                                    valueAtt = valX.getHours();
+                                    if (timeRangeCompare === "4 hours day before"){
+                                        valuePrec = valX.getHours() - 24;
+                                    }else{
+                                        valuePrec = valX.getHours() - 4;
+                                    }
+                                    valX.setHours(valuePrec);
+                                } else if (mod === '12/HOUR')
+                                {
+                                    valueAtt = valX.getHours();
+                                    if (timeRangeCompare === "12 hours day before"){
+                                        valuePrec = valX.getHours() - 24;
+                                    }else{
+                                        valuePrec = valX.getHours() - 12;
+                                    }
+                                    valX.setHours(valuePrec);
+                                }
+                            }
+                            return ttcDateFormat('%A, %b %d %Y, %H:%M', valX.getTime()) + '<br><span style="color:' + this.color + '">\u25CF</span> ' + nameSerie + ': <b>' + this.y + '</b>';
+                        };
+
+        function ttcAreaFill(color, top, bottom) {
+            return new echarts.graphic.LinearGradient(0, 0, 0, 1, [
+                {offset: 0, color: SnapChart.colorWithOpacity(color, top)},
+                {offset: 1, color: SnapChart.colorWithOpacity(color, bottom)}
+            ]);
+        }
+
+        // Highcharts plotLines (thresholds) -> ECharts markLine on the y axis.
+        function ttcThresholdMarkLine() {
+            var data = [];
+            for (var i = 0; i < (plotLinesArray || []).length; i++) {
+                var p = plotLinesArray[i];
+                if (!p || isNaN(parseFloat(p.value))) {
+                    continue;
+                }
+                data.push({
+                    yAxis: parseFloat(p.value),
+                    lineStyle: {color: p.color, type: [4, 3], width: p.width || 1},
+                    label: {show: !!(p.label && p.label.text), formatter: p.label ? String(p.label.text) : '',
+                            position: (p.label && p.label.y) ? 'insideStartBottom' : 'insideStartTop',
+                            color: '#666666', fontFamily: 'Montserrat', fontSize: 11}
+                });
+            }
+            return data.length ? {silent: true, symbol: 'none', data: data} : null;
+        }
+
+        // ECharts options built from the same data as Highcharts (seriesData1/2, maxValue1/2, nInterval, plotLinesArray, colours).
+        function ttcBuildEChartsOptions() {
+            var option = SnapChart.echartsBaseOptions({fontFamily: 'Montserrat'});
+            var labelStyle = {fontFamily: 'Montserrat', color: chartLabelsFontColor || '#666666', fontSize: parseFloat(fontSize) || 12};
+            option.useUTC = true;  // Highcharts default (time.useUTC)
+            option.grid = {left: 10, right: 100, top: 20, bottom: 10, containLabel: true,
+                           snapHcPlot: true};  // F13: plot height like Highcharts
+            option.xAxis = {
+                type: 'time',
+                snapHc: {units: unitsWidget},  // F7: ticks like Highcharts (with the widget's Highcharts units)
+                axisLine: {show: true, lineStyle: {color: chartAxesColor || '#ccd6eb'}},
+                splitLine: {show: false},
+                axisLabel: Object.assign({hideOverlap: true, snapKeepFontSize: true, formatter: {
+                    year: '{yyyy}', month: "{MMM} '{yy}", day: '{d}. {MMM}', hour: '{HH}:{mm}',
+                    minute: '{HH}:{mm}', second: '{HH}:{mm}:{ss}', millisecond: '{HH}:{mm}:{ss}.{SSS}'}}, labelStyle)
+            };
+            var ymax = Math.max(maxValue1, maxValue2);
+            option.yAxis = {
+                type: 'value',
+                min: 0,
+                max: isFinite(ymax) && ymax > 0 ? ymax : null,
+                interval: (nInterval > 0) ? nInterval : null,
+                snapHc: {min: 0, max: isFinite(ymax) ? ymax : undefined, tickInterval: (nInterval > 0) ? nInterval : undefined, threshold: 0},  // F3
+                axisLine: {show: true, lineStyle: {color: chartAxesColor || '#ccd6eb'}},
+                splitLine: {lineStyle: {color: gridLineColor || '#e6e6e6'}},
+                axisLabel: Object.assign({}, labelStyle)
+            };
+            var current = {
+                type: 'line', name: 'Current', data: (seriesData1 || []).slice(), smooth: true, showSymbol: false, symbolSize: 6, z: 3,
+                snapHcMarker: {index: 0, kind: 'area'},  // F4
+                lineStyle: {color: chartColor, width: 2}, itemStyle: {color: chartColor},
+                areaStyle: {color: ttcAreaFill(chartColor, 0.5, 0), opacity: 1}  // F25: gradient as is, like Highcharts fillColor
+            };
+            var previous = {
+                type: 'line', name: 'Previous', data: (seriesData2 || []).slice(), smooth: true, showSymbol: false, symbolSize: 6, z: 3,  // F50: over Current, like Highcharts
+                snapHcMarker: {index: 1, kind: 'area'},  // F4
+                lineStyle: {color: '#CECECE', width: 2}, itemStyle: {color: '#CECECE'}
+            };
+            var marks = ttcThresholdMarkLine();
+            if (marks) {
+                current.markLine = marks;
+            }
+            option.series = [current, previous];
+            option.legend = {
+                show: true, orient: 'vertical', right: 13.3, top: 'middle', itemGap: 0, selectedMode: false,  // legendItemClick: false
+                snapHcMargin: -0.5,  // F24: Highcharts legend.margin (2) less the text padding of F50
+                textStyle: Object.assign({}, labelStyle, {fontWeight: 'bold', padding: [0, 0, 0, 2.5],  // F50
+                    lineHeight: labelStyle.fontSize < 24 ? labelStyle.fontSize + 3 : Math.round(labelStyle.fontSize * 1.2)})
+            };
+            option.tooltip.trigger = 'axis';
+            option.tooltip.snapHcNearest = true;  // F5: one point, like Highcharts
+            option.tooltip.formatter = function (params) {
+                return [].concat(params).map(function (p) {
+                    var v = Array.isArray(p.value) ? p.value : [p.axisValue, p.value];
+                    return ttcTooltipFormatter.call({x: v[0], y: v[1], color: p.color, series: {name: p.seriesName}});
+                }).join('<br>');
+            };
+            // zoomType: 'x' -> drag to zoom; restore = reset zoom
+            option.toolbox = {right: 5, top: 0, itemSize: 12, feature: {
+                dataZoom: {yAxisIndex: 'none', filterMode: 'none', title: {zoom: 'Zoom', back: 'Back'}},
+                restore: {title: 'Reset zoom'}
+            }};
+            return option;
+        }
+
+        // Context menu restyle (SnapChart.ctxMenuRestyle).
+        function ttcRestyle(chart, change) {
+            if (!change) {
+                return;
+            }
+            if (change.chartColor) {
+                chartColor = change.chartColor;
+                chart.setOption({series: [{lineStyle: {color: chartColor}, itemStyle: {color: chartColor}, areaStyle: {color: ttcAreaFill(chartColor, 0.5, 0)}}, {}]});
+            }
+            if (change.chartLabelsColor) {
+                chart.setOption({xAxis: {axisLabel: {color: change.chartLabelsColor}}, yAxis: {axisLabel: {color: change.chartLabelsColor}},
+                                 legend: {textStyle: {color: change.chartLabelsColor}}});
+            }
+            if (change.chartAxesColor) {
+                chart.setOption({xAxis: {axisLine: {lineStyle: {color: change.chartAxesColor}}}, yAxis: {axisLine: {lineStyle: {color: change.chartAxesColor}}}});
+            }
+            if (change.chartPlaneColor) {
+                chart.setOption({yAxis: {splitLine: {lineStyle: {color: change.chartPlaneColor}}}});
+            }
+        }
+
+        // Dispatcher: drawHighcharts is the original Highcharts code, run only when the widget uses Highcharts.
+        function ttcDrawChart(drawHighcharts) {
+            var lib = ttcChartLibrary();
+            var containerSel = '#<?= str_replace('.', '_', str_replace('-', '_', $_REQUEST['name_w'])) ?>_chartContainer';
+            if (lib === 'echarts') {
+                chartRef = null;
+                var handle = SnapChart.create('echarts', containerSel, ttcBuildEChartsOptions());
+                if (!handle) {
+                    return;
+                }
+                var chart = handle.chart;
+                chart.dispatchAction({type: 'takeGlobalCursor', key: 'dataZoomSelect', dataZoomSelectActive: true});
+                chart.on('restore', function () {
+                    chart.dispatchAction({type: 'takeGlobalCursor', key: 'dataZoomSelect', dataZoomSelectActive: true});
+                });
+                $(containerSel).off('snapChartRestyle').on('snapChartRestyle', function (e, change) {
+                    ttcRestyle(chart, change);
+                });
+                // like chart.events.load in Highcharts: lets the context menu bind its pickers
+                $("#<?= str_replace('.', '_', str_replace('-', '_', $_REQUEST['name_w'])) ?>_chartColorMenuItem").trigger('chartCreated');
+                $("#<?= str_replace('.', '_', str_replace('-', '_', $_REQUEST['name_w'])) ?>_chartPlaneColorMenuItem").trigger('chartCreated');
+                $("#<?= str_replace('.', '_', str_replace('-', '_', $_REQUEST['name_w'])) ?>_chartLabelsColorMenuItem").trigger('chartCreated');
+                $("#<?= str_replace('.', '_', str_replace('-', '_', $_REQUEST['name_w'])) ?>_chartAxesColorMenuItem").trigger('chartCreated');
+            } else if (lib === 'highcharts') {
+                if (window.echarts && echarts.getInstanceByDom($(containerSel)[0])) {
+                    SnapChart.dispose(containerSel);
+                }
+                $(containerSel).off('snapChartRestyle');
+                drawHighcharts();
+            } else {
+                SnapChart.showNotAvailable(containerSel);
+            }
+        }
+        // --- end patches-echarts ---
+
         function drawDiagram(metricData, timeRange, seriesName, fromSelector, timeZone, udm)
         {
             /* if ($("#" + widgetName + "_loading").css("display") == "block") {
@@ -1984,6 +2227,8 @@ if (checkWidgetNameInDashboard($link, $_REQUEST['name_w'], $_REQUEST['id_dashboa
                 $('#<?= str_replace('.', '_', str_replace('-', '_', $_REQUEST['name_w'])) ?>_noDataAlert').hide();
                 $("#<?= str_replace('.', '_', str_replace('-', '_', $_REQUEST['name_w'])) ?>_chartContainer").show();
                 //Disegno del diagramma
+                // patches-echarts: Highcharts code unchanged, drawn only when the widget uses Highcharts
+                ttcDrawChart(function () {
                 chartRef = Highcharts.chart('<?= str_replace('.', '_', str_replace('-', '_', $_REQUEST['name_w'])) ?>_chartContainer', {
                     credits: {
                         enabled: false
@@ -2051,84 +2296,7 @@ if (checkWidgetNameInDashboard($link, $_REQUEST['name_w'], $_REQUEST['id_dashboa
                     },
                     tooltip: {
                         //valueSuffix: 'Valori',
-                        formatter: function () {
-                            var val2 = Highcharts.dateFormat('%a %d %b %H:%M:%S', this.x);
-                            var valX = new Date(this.x);
-                            var nameSerie = this.series.name;
-                            var mod = range;
-                            if (nameSerie === 'Previous')
-                            {
-                                if (mod === '1/DAY')
-                                {
-                                    valueAtt = valX.getDate();
-                                    valuePrec = valX.getDate() - 1;
-                                    valX.setDate(valuePrec);
-                                } else if (mod === '30/DAY')
-                                {
-                                   if (timeRangeCompare === "same month prev year - day 1") {
-                                       valueAtt = valX.getFullYear();
-                                       valuePrec = valX.getFullYear() - 1;
-                                       valX.setYear(valuePrec);
-                                   }else {
-                                       valueAtt = valX.getMonth();
-                                       valuePrec = valX.getMonth() - 1;
-                                       valX.setMonth(valuePrec);
-                                   }
-                                    
-                                } else if (mod === '7/DAY')
-                                {
-                                    valueAtt = valX.getDate();
-                                    valuePrec = valX.getDate() - 7;
-                                    valX.setDate(valuePrec);
-                                } else if (mod === '180/DAY')
-                                {
-                                    if ((timeRangeCompare === "same 6 months of prev year - day 1" || timeRangeCompare === "same 6 months of prev year - day 1 month 1 or 7") && sm_based=='no') {
-                                       valueAtt = valX.getFullYear();
-                                       valuePrec = valX.getFullYear() - 1;
-                                       valX.setYear(valuePrec);
-                                   }else {
-                                       valueAtt = valX.getDate();
-                                       valuePrec = valX.getDate() - 180;
-                                       valX.setDate(valuePrec);
-                                   }
-                                    
-                                } else if (mod === '365/DAY')
-                                {
-                                    valueAtt = valX.getFullYear();
-                                    valuePrec = valX.getFullYear() - 1;
-                                    valX.setYear(valuePrec);
-                                } else if (mod === '730/DAY')
-                                {
-                                    valueAtt = valX.getFullYear();
-                                    valuePrec = valX.getFullYear() - 2;
-                                    valX.setYear(valuePrec);
-                                } else if (mod === '3650/DAY')
-                                {
-                                    valueAtt = valX.getFullYear();
-                                    valuePrec = valX.getFullYear() - 10;
-                                    valX.setYear(valuePrec);
-                                } else if (mod === '4/HOUR')
-                                {
-                                    valueAtt = valX.getHours();
-                                    if (timeRangeCompare === "4 hours day before"){
-                                        valuePrec = valX.getHours() - 24;
-                                    }else{
-                                        valuePrec = valX.getHours() - 4;
-                                    }
-                                    valX.setHours(valuePrec);
-                                } else if (mod === '12/HOUR')
-                                {
-                                    valueAtt = valX.getHours();
-                                    if (timeRangeCompare === "12 hours day before"){
-                                        valuePrec = valX.getHours() - 24;
-                                    }else{
-                                        valuePrec = valX.getHours() - 12;
-                                    }
-                                    valX.setHours(valuePrec);
-                                }
-                            }
-                            return Highcharts.dateFormat('%A, %b %d %Y, %H:%M', valX.getTime()) + '<br><span style="color:' + this.color + '">\u25CF</span> ' + nameSerie + ': <b>' + this.y + '</b>';
-                        },
+                        formatter: ttcTooltipFormatter,
                         headerFormat: '<b>{series.name}</b><br>',
                         pointFormat: '{point.x:%e. %b}: {point.y:.2f}'
                     },
@@ -2196,6 +2364,7 @@ if (checkWidgetNameInDashboard($link, $_REQUEST['name_w'], $_REQUEST['id_dashboa
                             },
                         }]
                 });
+                });  // patches-echarts: end of the Highcharts draw function
             } else
             {
                 console.log("Chiamata di getDataMetricsForTimeTrend.php OK ma nessun dato restituito.");
@@ -2613,7 +2782,7 @@ if (checkWidgetNameInDashboard($link, $_REQUEST['name_w'], $_REQUEST['id_dashboa
 
                 $("#<?= str_replace('.', '_', str_replace('-', '_', $_REQUEST['name_w'])) ?>").on('customResizeEvent', function (event) {
                     resizeWidget();
-                    $('#<?= str_replace('.', '_', str_replace('-', '_', $_REQUEST['name_w'])) ?>_chartContainer').highcharts().reflow();
+                    SnapChart.resize('#<?= str_replace('.', '_', str_replace('-', '_', $_REQUEST['name_w'])) ?>_chartContainer'); // patches-echarts: was .highcharts().reflow()
                 });
                 $("#<?= str_replace('.', '_', str_replace('-', '_', $_REQUEST['name_w'])) ?>").off('updateFrequency');
                 $("#<?= str_replace('.', '_', str_replace('-', '_', $_REQUEST['name_w'])) ?>").on('updateFrequency', function (event) {

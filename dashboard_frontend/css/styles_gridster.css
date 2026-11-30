@@ -28,6 +28,15 @@ h1 {
     
 }
 
+/* Let the open series calendar extend above adjacent dashboard widgets. */
+#gridsterUl > li.gs_w:has(.series-calendar > .bootstrap-datetimepicker-widget) {
+    z-index: 3;
+}
+
+.widget:has(.series-calendar > .bootstrap-datetimepicker-widget) {
+    overflow: visible;
+}
+
 .draggabletitle
 {
     float: left;

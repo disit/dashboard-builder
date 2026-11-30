@@ -353,7 +353,11 @@ header("Cache-Control: private, max-age=$cacheControlMaxAge");
         $(document).off('resizeHighchart_' + widgetName);
         $(document).on('resizeHighchart_' + widgetName, function (event) {
             showHeader = event.showHeader;
-            $('#<?= $_REQUEST['name_w'] ?>_chartContainer').highcharts().reflow();
+            // patches-echarts: this widget has no _chartContainer, so the old call threw a TypeError whenever resizeHighchart_ fired.
+            var chartContainer = $('#<?= $_REQUEST['name_w'] ?>_chartContainer');
+            if (chartContainer.length && typeof chartContainer.highcharts === 'function' && chartContainer.highcharts()) {
+                chartContainer.highcharts().reflow();
+            }
         });
 
         function addButtonsListerners(){

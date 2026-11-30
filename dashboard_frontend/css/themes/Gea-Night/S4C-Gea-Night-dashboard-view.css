@@ -824,6 +824,15 @@ nav#s4c-sidebar ul.main-menu li a span.rotate{
     height: auto;
 }
 
+/* Keep the series calendar readable against the light popup background. */
+.series-calendar > .bootstrap-datetimepicker-widget {
+  color: #333;
+}
+
+.series-calendar > .bootstrap-datetimepicker-widget > ul > li {
+  padding: 0 !important;
+}
+
  /*.bootstrap-datetimepicker-widget {
    background-color: var(--scrollbar-bg-color);
    color:var(--tab-text-color);

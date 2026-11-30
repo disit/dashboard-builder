@@ -46,6 +46,7 @@ var <?= $_REQUEST['name_w'] ?>_loaded = false;
         var hostFile = "<?= escapeForJS($_REQUEST['hostFile']) ?>";
         var widgetCodeFromDb = <?= json_encode($widgetCodeFromDb, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) ?>;
         var widgetName = "<?= $_REQUEST['name_w'] ?>";
+        var metricText = createMetricLabelTranslator(widgetName, <?= json_encode((int)($_REQUEST['id_dashboard'] ?? 0)) ?>);
      //   console.log("BarSeries: " + widgetName);
         var widgetContentColor = "<?= escapeForJS($_REQUEST['color_w']) ?>";
         var widgetHeaderColor = "<?= escapeForJS($_REQUEST['frame_color_w']) ?>";
@@ -72,6 +73,9 @@ var <?= $_REQUEST['name_w'] ?>_loaded = false;
         var manualLabels = [];
         var sortSeriesStr, sortedSeries = null;
         var followPointerFlag = false;
+        // --- patches-echarts (Phase 2): chart library. Widget choice = styleParameters.chartLibrary, else the platform default.
+        var chartLibraryDefault = "<?= (isset($chartLibraryDefault) && $chartLibraryDefault === 'echarts') ? 'echarts' : 'highcharts' ?>";
+        // --- end patches-echarts ---
         var code, connections, clickedVar, clickedCat, selectedDataJson = null;
         var <?= $_REQUEST['name_w'] ?>_clickExportState = false;
 
@@ -161,6 +165,8 @@ var <?= $_REQUEST['name_w'] ?>_loaded = false;
                                             $('#<?= $_REQUEST['name_w'] ?>_datetimepicker').data("DateTimePicker").date(event.datetime); 
                                             var date = $('#<?= $_REQUEST['name_w'] ?>_datetimepicker').data("DateTimePicker").date();
                                             dateChoice = date;
+                                            setupLoadingPanel(widgetName, widgetContentColor, firstLoad);
+                                            populateWidget(true, date);  // U5: redraw now that the rows are back
                                             }
                                         });
                                             //////////////////////////////
@@ -171,14 +177,14 @@ var <?= $_REQUEST['name_w'] ?>_loaded = false;
                                                     if(sessionStorage.getItem("events") == null){
                                                             newId = "BarSerieSelectTime";        
                                                             events.push("BarSerieSelectTime1");
-                                                            times.push(dateChoice);
+                                                            times.push(typeof dateChoice !== 'undefined' ? dateChoice : event.datetime);
                                                             sessionStorage.setItem("events", JSON.stringify(events));
                                                             sessionStorage.setItem("times", JSON.stringify(times));
                                                             $('#BIMenuCnt').append('<div id="BarSerieSelectTime1" class="row" data-selected="false"></div>');
                                                             $('#BarSerieSelectTime1').append('<div class="col-md-12 orgMenuSubItemCnt">BarSerieSelectTime1</div>' );
                                                     }
                                                             events = JSON.parse(sessionStorage.getItem("events"));
-                                                            times = JSON.parse(sessionStorage.getItem("times"));
+                                                            times = (JSON.parse(sessionStorage.getItem("times")) || []);
                                                             console.log(events.length);
                                                             var count_events = events.length;
                                                                 let j=1;
@@ -190,7 +196,7 @@ var <?= $_REQUEST['name_w'] ?>_loaded = false;
                                                                     newId = "BarSerieSelectTime"+j;
                                                                     if(!events.includes(newId)){
                                                                     events.push(newId);
-                                                                    times.push(dateChoice);
+                                                                    times.push(typeof dateChoice !== 'undefined' ? dateChoice : event.datetime);
                                                                     $('#BIMenuCnt').append('<div id="'+newId+'" class="row" data-selected="false"></div>');
                                                                     $('#'+newId).append('<div class="col-md-12 orgMenuSubItemCnt">'+newId+'</div>' );
                                                                     sessionStorage.setItem("times", JSON.stringify(times));
@@ -201,7 +207,7 @@ var <?= $_REQUEST['name_w'] ?>_loaded = false;
                                                             
                                                             $('#'+newId).on( "click", function() {
                                                                 var events = JSON.parse(sessionStorage.getItem("events"));
-                                                                var times = JSON.parse(sessionStorage.getItem("times"));
+                                                                var times = (JSON.parse(sessionStorage.getItem("times")) || []);
                                                                 if(newId.includes("BarSerieSelectTime")){
                                                                 for(var e =0; e<events.length; e++){
                                                                 if(events[e].includes("BarSerieSelectTime")){
@@ -324,12 +330,13 @@ var <?= $_REQUEST['name_w'] ?>_loaded = false;
                 }
         });
 		
-		$('#<?= $_REQUEST['name_w'] ?>_datetimepicker').datetimepicker({
+        var seriesCalendar = $('#<?= $_REQUEST['name_w'] ?>_datetimepicker');
+        seriesCalendar.datetimepicker({
             showTodayButton: true,
             useCurrent: false,
             widgetPositioning:{
                 horizontal: 'auto',
-                vertical: 'bottom',
+                vertical: 'auto',
 				autoSize: true
 				//container: '#<?= $_REQUEST['name_w'] ?>_datetimepicker_cotainer',
 				//container: '#<?= $_REQUEST['name_w'] ?>_div'
@@ -458,7 +465,14 @@ var <?= $_REQUEST['name_w'] ?>_loaded = false;
         }
         
         
-        function labelsFormat()
+        function seriesDisplayName(series, plainText) {
+            var eligible = Boolean(series.options && series.options.s4cMetricSeries);
+            return plainText === true
+                ? metricText.label(rowParameters, series.name, eligible)
+                : metricText.htmlLabel(rowParameters, series.name, eligible);
+        }
+
+        function labelsFormat(plainText)
         {
             var format, test = null;
         
@@ -473,7 +487,7 @@ var <?= $_REQUEST['name_w'] ?>_loaded = false;
                     break;
                     
                 case "full":
-                    format = getMetricDisplayLabel(rowParameters, this.series.name) + ': ' + this.y;
+                    format = seriesDisplayName(this.series, plainText) + ': ' + this.y;
                     break;
                     
                 default:
@@ -525,6 +539,7 @@ var <?= $_REQUEST['name_w'] ?>_loaded = false;
                         {
                             singleObject = {
                                 name: seriesName,
+                                s4cMetricSeries: flipFlag === true && seriesName === series.secondAxis.labels[i],
                                 data: seriesValues,
                                 color: styleParameters.barsColors[i],
                                 dataLabels: {
@@ -553,6 +568,7 @@ var <?= $_REQUEST['name_w'] ?>_loaded = false;
                         {
                             singleObject = {
                                 name: seriesName,
+                                s4cMetricSeries: flipFlag === true && seriesName === series.secondAxis.labels[i],
                                 data: seriesValues,
                                 dataLabels: {
                                     useHTML: false,
@@ -582,140 +598,390 @@ var <?= $_REQUEST['name_w'] ?>_loaded = false;
             return chartSeriesObject;
         }
         
+        // --- patches-echarts (Phase 2): Highcharts or ECharts, chosen per widget ---
+        // Point click, shared by both libraries (was plotOptions.series.point.events.click).
+        function onBarPointClick(category, seriesName) {
+				    let newId;	
+            if (styleParameters.enableCKEditor && styleParameters.enableCKEditor == "ckeditor" && code) {
+                selectedData = {};
+                selectedData.event = "click";
+                var dataString = "";
+                if (groupByAttr == "value name") {
+                    clickedVar = category;
+                    clickedCat = seriesName;
+                } else {
+                    clickedVar = seriesName;
+                    clickedCat = category;
+                }
+                for (var n = 0; n < seriesDataArray.length; n++) {
+                    if (seriesDataArray[n].metricType == clickedCat && seriesDataArray[n].metricName == clickedVar) {
+                        selectedData.value = seriesDataArray[n];
+                        if (connections != null) {
+                            selectedData.connections = connections;
+                        }
+                        selectedDataJson = JSON.stringify(selectedData);
+                        try {
+						                            if(selectedData.value.metricName != "")
+                            	execute_<?= $_REQUEST['name_w'] ?>(selectedDataJson);
+                        } catch(e) {
+                            console.log("Error in JS function from bar click on " + widgetName);
+                        }
+                    }
+                }
+
+                let j=1;
+                if(sessionStorage.getItem("events") == null){
+
+                    newId = "BarClick1";
+                    var events = [];
+                    events.push("BarClick1");
+                    sessionStorage.setItem("events", JSON.stringify(events));
+                }
+                else{
+                    var events = JSON.parse(sessionStorage.getItem("events"));
+                    for(var e in events){
+                        if(events[e].slice(0,8) == "BarClick")
+                            j = j+1;
+                    }
+                    newId = "BarClick"+j;
+                    events.push("BarClick" + j);
+                    sessionStorage.setItem("events", JSON.stringify(events));
+                    //console.log(selectedDataJson);
+                }
+
+            }
+
+            $('#BIMenuCnt').append('<div id="'+newId+'" class="row" data-selected="false"></div>');
+            $('#'+newId).append('<div class="col-md-12 orgMenuSubItemCnt">'+newId+'</div>' );
+            $('#'+newId).on( "click", function() {
+                var widgets = JSON.parse(sessionStorage.getItem("widgets"));
+                var index = JSON.parse(sessionStorage.getItem("events")).indexOf(newId);
+                for(var w in widgets){
+                    if(widgets[w] != null){
+                        $('body').trigger({
+                            type: "reloadPreviousContent_"+widgets[w],
+                            index: index
+                        });
+                    }
+                }
+            });
+            $( '#'+newId ).mouseover(function() {
+                $('#'+newId).css('cursor', 'pointer');
+            });
+
+        }
+
+        function barChartLibrary() {
+            return SnapChart.resolveLibrary(styleParameters ? styleParameters.chartLibrary : null, chartLibraryDefault, true);
+        }
+
+        function barStripHtml(s) {
+            return String(s === null || s === undefined ? '' : s).replace(/<[^>]*>/g, '');
+        }
+
+        // Context like Highcharts' "this" in a point formatter, so the widget's own formatters run unchanged.
+        function barPointContext(p, sourceSeries) {
+            var category = xAxisCategories ? xAxisCategories[p.dataIndex] : p.name;
+            var seriesName = (p.data && p.data.snapSeriesName !== undefined) ? p.data.snapSeriesName : p.seriesName;
+            return {y: p.value, x: category, category: category, key: category, color: p.color,
+                    series: {name: seriesName, options: sourceSeries && sourceSeries.get(seriesName)},
+                    point: {y: p.value, category: category, color: p.color}};
+        }
+
+        function barCategoryDisplayName(category) {
+            var fallback = barStripHtml(getMetricDisplayLabel(rowParameters, category));
+            return metricText.label(rowParameters, category, flipFlag !== true, false, fallback);
+        }
+
+        // Threshold lines (same data as onDraw): one dashed segment per range max, across each category band.
+        function barThresholdMarkLine(horizontal) {
+            if (!((thresholdsJson !== null) && (thresholdsJson !== undefined) && (thresholdsJson !== 'undefined') &&
+                  thresholdsJson.thresholdObject && (groupByAttr == thresholdsJson.thresholdObject.target))) {
+                return null;
+            }
+            var fields = thresholdsJson.thresholdObject.firstAxis ? thresholdsJson.thresholdObject.firstAxis.fields : [];
+            var data = [];
+            for (var i = 0; i < (fields || []).length; i++) {
+                var thr = fields[i].thrSeries || [];
+                for (var j = 0; j < thr.length; j++) {
+                    var v = parseFloat(thr[j].max);
+                    if (isNaN(v)) {
+                        continue;
+                    }
+                    var a = horizontal ? {coord: [v, i - 0.4]} : {coord: [i - 0.4, v]};
+                    var b = horizontal ? {coord: [v, i + 0.4]} : {coord: [i + 0.4, v]};
+                    var color = thr[j].color || '#ff0000';
+                    a.lineStyle = {color: color, type: [6, 3], width: 1};
+                    a.label = {show: true, formatter: String(thr[j].desc !== '' && thr[j].desc !== undefined ? thr[j].desc : thr[j].max),
+                               position: 'end', color: '#000000', backgroundColor: color, padding: [1, 3],
+                               fontFamily: 'Montserrat', fontSize: 10, fontWeight: 'bold', fontStyle: 'italic'};
+                    data.push([a, b]);
+                }
+            }
+            return data.length ? {silent: true, symbol: 'none', data: data} : null;
+        }
+
+        // ECharts options built from the same data as Highcharts (chartSeriesObject, xAxisCategories, styleParameters).
+        var barEcLegendSelected = {};  // legend state kept across rebuilds (sorting needs a rebuild on legend click)
+
+        function barSortedSeries(orig, order) {
+            var visible = orig.filter(function (s) { return barEcLegendSelected[s.name] !== false; });
+            var nCat = 0;
+            visible.forEach(function (s) { nCat = Math.max(nCat, s.data.length); });
+            var ranks = visible.map(function (s, k) {
+                return {type: 'bar', name: '__snapRank' + k, data: [], barGap: s.barGap, barCategoryGap: s.barCategoryGap,
+                        label: s.label, legendHoverLink: false};
+            });
+            for (var c = 0; c < nCat; c++) {
+                var vals = visible.map(function (s, idx) {
+                    var v = s.data[c];
+                    return {v: v, n: (typeof v === 'number' && !isNaN(v)) ? v : 0, name: s.name, color: s.itemStyle.color, idx: idx};
+                });
+                vals.sort(function (a, b) {
+                    var d = (order === 'ascendent') ? a.n - b.n : b.n - a.n;
+                    return d !== 0 ? d : a.idx - b.idx;
+                });
+                vals.forEach(function (x, k) {
+                    ranks[k].data.push({value: x.v, itemStyle: {color: x.color, borderColor: '#ffffff', borderWidth: 1}, snapSeriesName: x.name});  // F45
+                });
+            }
+            var legendOnly = orig.map(function (s) {
+                return {type: 'line', name: s.name, data: [], itemStyle: {color: s.itemStyle.color}, lineStyle: {color: s.itemStyle.color}};
+            });
+            return legendOnly.concat(ranks);
+        }
+
+        function buildEChartsOptions() {
+            var horizontal = (highchartsChartType === 'bar');  // Highcharts 'bar' = horizontal bars, 'column' = vertical
+            var option = SnapChart.echartsBaseOptions({fontFamily: 'Montserrat'});
+            var yAxisText = (seriesDataArray.length > 0) ? seriesDataArray[0].metricValueUnit : null;
+            var categoryAxis = {
+                type: 'category',
+                data: (xAxisCategories || []).slice(),
+                axisTick: {show: false}, axisLine: {lineStyle: {color: '#ccd6eb'}},  // F45
+                axisLabel: {
+                    fontFamily: 'Montserrat', fontWeight: 'bold',
+                    fontSize: parseFloat(styleParameters.rowsLabelsFontSize) || 12,
+                    color: styleParameters.rowsLabelsFontColor || '#666666',
+                    formatter: barCategoryDisplayName
+                }
+            };
+            var valueAxis = {
+                type: 'value',
+                snapHc: {threshold: 0, horiz: horizontal, labelFontSize: parseFloat(styleParameters.colsLabelsFontSize) || 11},  // F3: scale like Highcharts
+                name: yAxisText || '',
+                nameLocation: 'middle',
+                nameGap: horizontal ? 25 : 40,
+                splitLine: {lineStyle: {color: '#e6e6e6'}},
+                axisLabel: {
+                    fontFamily: 'Montserrat', fontWeight: 'bold',
+                    fontSize: parseFloat(styleParameters.colsLabelsFontSize) || 12,
+                    color: styleParameters.colsLabelsFontColor || '#666666'
+                }
+            };
+            if (horizontal) {
+                categoryAxis.inverse = true;  // Highcharts draws the first category at the top
+            }
+            (horizontal ? valueAxis : categoryAxis).axisLabel.margin = 10;  // F45
+            if (horizontal) { valueAxis.nameGap = 27; }
+            option.xAxis = horizontal ? valueAxis : categoryAxis;
+            option.yAxis = horizontal ? categoryAxis : valueAxis;
+            if (!horizontal) {
+                valueAxis.nameRotate = 90;  // like the Highcharts y-axis title
+            }
+            // containLabel does not reserve room for the axis name: add it to the grid margin
+            option.grid = {left: (!horizontal && yAxisText) ? 30 : 10, right: 20, top: 20, bottom: (horizontal && yAxisText) ? 60 : 40, containLabel: true,
+                           snapHcPlot: horizontal ? {xTitleGap: 19} : true};  // F13: plot height like Highcharts (inverted: y-axis title at the bottom)
+
+            var showLabels = styleParameters.dataLabels !== 'no';
+            var rotate = -(parseFloat(dataLabelsRotation) || 0);  // Highcharts rotates clockwise, ECharts counter-clockwise
+            var series = [];
+            var sourceSeries = new Map();
+            for (var i = 0; i < (chartSeriesObject || []).length; i++) {
+                var s = chartSeriesObject[i];
+                sourceSeries.set(s.name, s);
+                var item = {
+                    type: 'bar',
+                    name: s.name,
+                    data: (s.data || []).map(function (v) {
+                        return (v === null || v === undefined || v === '') ? null : Number(v);
+                    }),
+                    barGap: '0%',
+                    barCategoryGap: '20%',
+                    labelLayout: {hideOverlap: true},  // F16: overlapping labels hidden, like Highcharts
+                    label: {
+                        show: showLabels,
+                        position: 'inside',
+                        rotate: rotate,
+                        fontFamily: 'Montserrat', fontWeight: 'bold', fontStyle: 'italic',
+                        fontSize: parseFloat(styleParameters.dataLabelsFontSize) || 11,
+                        color: styleParameters.dataLabelsFontColor || '#000000',
+                        formatter: function (p) {
+                            var out = labelsFormat.call(barPointContext(p, sourceSeries), true);
+                            return (out === null || out === undefined) ? '' : String(out);
+                        }
+                    }
+                };
+                item.itemStyle = {color: s.color || option.color[i % option.color.length], borderColor: '#ffffff', borderWidth: 1};  // F45
+                if (stackingOption) {
+                    item.stack = 'total';
+                }
+                series.push(item);
+            }
+            var legendNames = series.map(function (it) { return it.name; });
+            var sortOrder = (sortSeriesStr === 'ascendent' || sortSeriesStr === 'descendent') ? sortSeriesStr : null;
+            if (stackingOption) {
+                // Highcharts stacks with reversedStacks: the first series is drawn farthest from the axis
+                series.reverse();
+            } else if (sortOrder && series.length > 1) {
+                series = barSortedSeries(series, sortOrder);
+            }
+            var thr = barThresholdMarkLine(horizontal);
+            if (thr && series.length) {
+                series[series.length - 1].markLine = thr;
+            }
+            option.series = series;
+
+            option.tooltip.trigger = 'item';
+            option.tooltip.snapHcTip = {gradient: true};  // F41
+            if (sortSeriesStr != null && sortSeriesStr != "no") {
+                option.tooltip.snapHcTip.follow = true;
+                option.tooltip.snapHcTip.positioner = function (labelWidth, labelHeight, point) {
+                    if (styleParameters.chartType != "horizontal") {
+                        return {x: point.plotX - labelWidth / 3, y: point.plotY - labelHeight};
+                    }
+                    return {x: point.plotX, y: point.plotY + (sortSeriesStr != "ascendent" ? labelHeight / 2 : -labelHeight / 2)};
+                };
+            }
+            option.tooltip.formatter = function (p) {
+                var ctx = barPointContext(p, sourceSeries);
+                var header = '<span style="font-size: 10px">' + escapeWidgetTranslationHTML(barCategoryDisplayName(ctx.category)) + '</span><br/>';
+                return header + drawDiagramPointFormatter.call(ctx);
+            };
+
+            option.legend = {
+                itemStyle: {borderWidth: 0},  // F45: no bar border on the icons
+                data: legendNames,
+                selected: barEcLegendSelected,
+                show: true, bottom: 0, type: 'plain', snapWrap: true, icon: 'circle', itemWidth: parseFloat(styleParameters.legendFontSize) || 12, itemHeight: parseFloat(styleParameters.legendFontSize) || 12, itemGap: 24,  // F4
+                textStyle: {fontFamily: 'Montserrat', fontSize: parseFloat(styleParameters.legendFontSize) || 12,
+                            color: styleParameters.legendFontColor || '#333333'},
+                formatter: function (name) {
+                    var label = checkManualLabels(rowParameters) && styleParameters.groupByAttr === "value name"
+                        ? findBarSingleLabel(rowParameters, name, styleParameters.groupByAttr) : name;
+                    return label === name
+                        ? seriesDisplayName({name: name, options: sourceSeries.get(name)}, true)
+                        : getMetricDisplayLabel(rowParameters, label);
+                }
+            };
+
+            (function (lg) {  // F14: legend like Highcharts (itemDistance 24, rows = line height, bold, text-shadow)
+                var fs = lg.textStyle.fontSize;
+                lg.bottom = 13;
+                lg.itemGap = 0;
+                lg.textStyle.padding = [0, 24, 0, 0];
+                lg.textStyle.lineHeight = fs < 24 ? fs + 3 : Math.round(fs * 1.2);
+                lg.textStyle.fontWeight = 'bold';
+                lg.textStyle.textShadowColor = 'rgba(0,0,0,0.25)';
+                lg.textStyle.textShadowBlur = 1;
+                lg.textStyle.textShadowOffsetX = 1;
+                lg.textStyle.textShadowOffsetY = 1;
+            })(option.legend);
+            if (styleParameters && styleParameters.exportM === "enabled") {
+                option.toolbox = {show: false, feature: {}, snapHcExport: true};  // F34: export menu like Highcharts
+            }
+            return option;
+        }
+
+        // Legend click for CSBL code, the same selectedData as the Highcharts legendItemClick handler.
+        function onBarLegendSelectChanged(params, chart) {
+            if (!(styleParameters.enableCKEditor && styleParameters.enableCKEditor == "ckeditor" && code)) {
+                return;
+            }
+            var selectedData = {event: "legendItemClick", layers: [], metrics: []};
+            var opt = chart.getOption();
+            var cats = (opt.xAxis[0].type === 'category' ? opt.xAxis[0].data : opt.yAxis[0].data) || [];
+            for (var m = 0; m < cats.length; m++) {
+                selectedData.metrics[m] = cats[m];
+            }
+            var it = 0;
+            for (var name in params.selected) {
+                selectedData.layers[it++] = {name: name, visible: !!params.selected[name]};
+            }
+            let j = 1;
+            var events;
+            if (sessionStorage.getItem("events") == null) {
+                events = ["BarLegendClick1"];
+                sessionStorage.setItem("events", JSON.stringify(events));
+            } else {
+                events = JSON.parse(sessionStorage.getItem("events"));
+                for (var e in events) {
+                    if (events[e].slice(0, 14) == "BarLegendClick") j = j + 1;
+                }
+                events.push("BarLegendClick" + j);
+                sessionStorage.setItem("events", JSON.stringify(events));
+            }
+            let newId = "BarLegendClick" + j;
+            $('#BIMenuCnt').append('<div id="' + newId + '" class="row" data-selected="false"></div>');
+            $('#' + newId).append('<div class="col-md-12 orgMenuSubItemCnt">' + newId + '</div>');
+            $('#' + newId).on("click", function () {
+                var widgets = JSON.parse(sessionStorage.getItem("widgets"));
+                var index = JSON.parse(sessionStorage.getItem("events")).indexOf(newId);
+                for (var w in widgets) {
+                    if (widgets[w] != null) {
+                        $('body').trigger({type: "reloadPreviousContent_" + widgets[w], index: index});
+                    }
+                }
+            });
+            $('#' + newId).mouseover(function () { $('#' + newId).css('cursor', 'pointer'); });
+            if (connections != null) {
+                selectedData.connections = connections;
+            }
+            selectedDataJson = JSON.stringify(selectedData);
+            try {
+                execute_<?= $_REQUEST['name_w'] ?>(selectedDataJson);
+            } catch (e) {
+                console.log("Error in JS function from legend bar click on " + widgetName);
+            }
+        }
+
         function drawDiagram()
         {
-         /*   let primoasse = series.firstAxis;
-            let secondoasse = series.secondAxis;
-            series.firstAxis = secondoasse;
-            series.secondAxis = primoasse;*/
-            let deviceLabels = series.secondAxis.labels;
-            let metricLabels = series.firstAxis.labels;
-        //    let flippedChartSeriesObject = chartSeriesObject;
-         //   let flippedChartSeriesObjDataLabels = chartSeriesObject;
-            if (flipFlag === true) {
-             //   flipSerie(metricLabels, deviceLabels);
-             //   xAxisCategories = deviceLabels;
-            }
-            let yAxisText = null;
-            if (seriesDataArray.length > 0) {
-                yAxisText = seriesDataArray[0].metricValueUnit;
-            }
-            if (chartSeriesObject[0].data.length == -1) {
-                //    chartSeriesObject.sort((a, b) => (b.data - a.data))   // DESC
-            //    chartSeriesObject.sort((a, b) => (a.data - b.data))     // ASC
-                chartSeriesObject = sortSingleSerie(chartSeriesObject, "asc");
-            }
-            if (sortSeriesStr != null && sortSeriesStr != "no") {
-                followPointerFlag = true;
-            }
-
-            chartRef = Highcharts.chart('<?= $_REQUEST['name_w'] ?>_chartContainer', {
-                chart: {
-                    type: highchartsChartType,
-                    backgroundColor: 'transparent',
-                    //Funzione di applicazione delle soglie
-                    events: {
-                        load: onDraw,
-                        redraw: onDraw
-                    }
-                },
-                exporting: buildBarSeriesExportingOptions(
-                    styleParameters,
-                    "#<?= $_REQUEST['name_w'] ?>_chartContainer",
-                    $,
-                    function(open) {
-                        <?= $_REQUEST['name_w'] ?>_clickExportState = open;
-                    }
-                ),
-                //Non cancellare sennò ci mette il titolo di default
-                title: {
-                    text: ''
-                },
-                //Non cancellare sennò ci mette il sottotitolo di default
-                subtitle: {
-                    text: ''
-                },
-
-                xAxis: {
-                    //categories: series.firstAxis.labels,
-                    categories: xAxisCategories,
-                    title: {
-                        align: 'high',
-                        offset: 20,
-                    //    text: series.firstAxis.desc,
-                        rotation: 0,
-                        y: 5,
-                        style: {
-                            fontFamily: 'Montserrat',
-                            fontSize: styleParameters.rowsLabelsFontSize + "px",
-                            fontWeight: 'bold',
-                            fontStyle: 'italic',
-                            color: styleParameters.rowsLabelsFontColor,
-                            "text-shadow": "1px 1px 1px rgba(0,0,0,0.25)"
+            var lib = barChartLibrary();
+            var containerSel = '#<?= $_REQUEST['name_w'] ?>_chartContainer';
+            if (lib === 'echarts') {
+                chartRef = null;
+                barEcLegendSelected = {};
+                var handle = SnapChart.create('echarts', containerSel, buildEChartsOptions());
+                if (handle) {
+                    metricText.refreshECharts(handle, rowParameters);
+                    handle.chart.on('click', function (params) {
+                        if (params.componentType === 'series') {
+                            onBarPointClick(barPointContext(params).category, barPointContext(params).series.name);
                         }
-                    },
-                    labels: {
-                       enabled: true,
-                       useHTML: false,
-                       // Categories stay technical keys (used by clicks and thresholds): translate only the shown text
-                       formatter: function () {
-                           return getMetricDisplayLabel(rowParameters, this.value);
-                       },
-                       /*formatter: function () {
-                           var valueFormatted = this.value.replace(/ /g, '<br />');
-                           return valueFormatted;
-
-                           //this.chart.xAxis[0]
-
-                           //return '<i class="fa fa-info-circle handPointer" style="font-size: ' + rowsLabelsFontSize + 'px; color: ' + rowsLabelsFontColor + '"></i> ' + valueFormatted;
-                       },*/
-                       style: {
-                            fontFamily: 'Montserrat',
-                            fontSize: styleParameters.rowsLabelsFontSize + "px",
-                            fontWeight: 'bold',
-                            color: styleParameters.rowsLabelsFontColor,
-                            "text-shadow": "1px 1px 1px rgba(0,0,0,0.25)"
+                    });
+                    handle.chart.on('legendselectchanged', function (params) {
+                        barEcLegendSelected = $.extend({}, params.selected);
+                        if (!stackingOption && (sortSeriesStr === 'ascendent' || sortSeriesStr === 'descendent')) {
+                            handle.chart.setOption(buildEChartsOptions(), true);
+                            if (SnapChart.fitLegend) { SnapChart.fitLegend(handle.chart); }
                         }
-                    }
-                },
-                yAxis: {
-                 //   min: 0,
-                    gridZIndex: 0,
-                    title: {
-                    //    text: null
-                        text: yAxisText
-                    },
-                    labels: {
-                        overflow: 'justify',
-                        style: {
-                            fontFamily: 'Montserrat',
-                            fontSize: styleParameters.colsLabelsFontSize + "px",
-                            fontWeight: 'bold',
-                            color: styleParameters.colsLabelsFontColor,
-                            "text-shadow": "1px 1px 1px rgba(0,0,0,0.25)"
-                        }
-                    }
-                },
-                tooltip: {
-                    followPointer: followPointerFlag,
-                    style: {
-                        fontFamily: 'Montserrat',
-                        fontSize: 12 + "px",
-                        color: 'black',
-                        "text-shadow": "1px 1px 1px rgba(0,0,0,0.15)",
-                        "z-index": 5
-                    },
-                    backgroundColor: {
-                        linearGradient: [0, 0, 0, 60],
-                        stops: [
-                            [0, '#FFFFFF'],
-                            [1, '#E0E0E0']
-                        ]
-                    },
-                    formatter: function (tooltip) {
-                        return formatTooltipWithDisplayHeader(this, tooltip, rowParameters);
-                    },
-                    pointFormatter: function()
+                        onBarLegendSelectChanged(params, handle.chart);
+                    });
+                }
+            } else if (lib === 'highcharts') {
+                if (window.echarts && echarts.getInstanceByDom($(containerSel)[0])) {
+                    SnapChart.dispose(containerSel);
+                }
+                drawDiagramHighcharts();
+            } else {
+                SnapChart.showNotAvailable(containerSel);
+            }
+        }
+        // --- end patches-echarts ---
+
+        // patches-echarts: tooltip point formatter shared by Highcharts and ECharts (unchanged code)
+        var drawDiagramPointFormatter = function()
                     {
                         var field = this.series.name;
                         var thresholdObject, desc, min, max, color, label, index, message = null;
@@ -827,14 +1093,14 @@ var <?= $_REQUEST['name_w'] ?>_loaded = false;
                         {
                             if((desc !== null)&&(desc !== ''))
                             {
-                                return '<span style="color:' + this.color + '">\u25CF</span><b> ' + getMetricDisplayLabel(rowParameters, this.series.name) + '</b>: <b>' + this.y + '</b><br/>' + 
+                                return '<span style="color:' + this.color + '">\u25CF</span><b> ' + seriesDisplayName(this.series) + '</b>: <b>' + this.y + '</b><br/>' +
                                        '<span style="color:' + this.color + '">\u25CF</span> ' + 'Range: between <b>' + min + '</b> and <b>' + max + '</b><br/>' +
                                        '<span style="color:' + this.color + '">\u25CF</span> ' + 'Classification: <b>' + desc + '</b>' +
                                         '<span style="color:' + this.color + '">\u25CF</span> ' + dateMessage + '<br/>';
                             }
                             else
                             {
-                                return '<span style="color:' + this.color + '">\u25CF</span><b> ' + getMetricDisplayLabel(rowParameters, this.series.name) + '</b>: <b>' + this.y + '</b><br/>' + 
+                                return '<span style="color:' + this.color + '">\u25CF</span><b> ' + seriesDisplayName(this.series) + '</b>: <b>' + this.y + '</b><br/>' +
                                        '<span style="color:' + this.color + '">\u25CF</span> ' + 'Range: between <b>' + min + '</b> and <b>' + max + '</b><br/>' +
                                        '<span style="color:' + this.color + '">\u25CF</span> ' + dateMessage + '<br/>';
                             }
@@ -844,10 +1110,151 @@ var <?= $_REQUEST['name_w'] ?>_loaded = false;
                          //   return '<span style="color:' + this.color + '">\u25CF</span><b> ' + this.series.name + '</b>: <b>' + this.y + '</b><br/>' +
                          //          '<span style="color:' + this.color + '">\u25CF</span> ' + message + '<br/>' +
                          //          '<span style="color:' + this.color + '">\u25CF</span> ' + dateMessage + '<br/>';
-                            return '<span style="color:' + this.color + '">\u25CF</span><b> ' + getMetricDisplayLabel(rowParameters, this.series.name) + '</b>: <b>' + this.y + '</b><br/>' +
+                            return '<span style="color:' + this.color + '">\u25CF</span><b> ' + seriesDisplayName(this.series) + '</b>: <b>' + this.y + '</b><br/>' +
                                 '<span style="color:' + this.color + '">\u25CF</span> ' + dateMessage + '<br/>';
                         }
+                    };
+
+        function drawDiagramHighcharts()
+        {
+         /*   let primoasse = series.firstAxis;
+            let secondoasse = series.secondAxis;
+            series.firstAxis = secondoasse;
+            series.secondAxis = primoasse;*/
+            let deviceLabels = series.secondAxis.labels;
+            let metricLabels = series.firstAxis.labels;
+        //    let flippedChartSeriesObject = chartSeriesObject;
+         //   let flippedChartSeriesObjDataLabels = chartSeriesObject;
+            if (flipFlag === true) {
+             //   flipSerie(metricLabels, deviceLabels);
+             //   xAxisCategories = deviceLabels;
+            }
+            let yAxisText = null;
+            if (seriesDataArray.length > 0) {
+                yAxisText = seriesDataArray[0].metricValueUnit;
+            }
+            if (chartSeriesObject[0].data.length == -1) {
+                //    chartSeriesObject.sort((a, b) => (b.data - a.data))   // DESC
+            //    chartSeriesObject.sort((a, b) => (a.data - b.data))     // ASC
+                chartSeriesObject = sortSingleSerie(chartSeriesObject, "asc");
+            }
+            if (sortSeriesStr != null && sortSeriesStr != "no") {
+                followPointerFlag = true;
+            }
+
+            chartRef = Highcharts.chart('<?= $_REQUEST['name_w'] ?>_chartContainer', {
+                chart: {
+                    type: highchartsChartType,
+                    backgroundColor: 'transparent',
+                    //Funzione di applicazione delle soglie
+                    events: {
+                        load: onDraw,
+                        redraw: onDraw
                     }
+                },
+                exporting: buildBarSeriesExportingOptions(
+                    styleParameters,
+                    "#<?= $_REQUEST['name_w'] ?>_chartContainer",
+                    $,
+                    function(open) {
+                        <?= $_REQUEST['name_w'] ?>_clickExportState = open;
+                    }
+                ),
+                //Non cancellare sennò ci mette il titolo di default
+                title: {
+                    text: ''
+                },
+                //Non cancellare sennò ci mette il sottotitolo di default
+                subtitle: {
+                    text: ''
+                },
+
+                xAxis: {
+                    //categories: series.firstAxis.labels,
+                    categories: xAxisCategories,
+                    title: {
+                        align: 'high',
+                        offset: 20,
+                    //    text: series.firstAxis.desc,
+                        rotation: 0,
+                        y: 5,
+                        style: {
+                            fontFamily: 'Montserrat',
+                            fontSize: styleParameters.rowsLabelsFontSize + "px",
+                            fontWeight: 'bold',
+                            fontStyle: 'italic',
+                            color: styleParameters.rowsLabelsFontColor,
+                            "text-shadow": "1px 1px 1px rgba(0,0,0,0.25)"
+                        }
+                    },
+                    labels: {
+                       enabled: true,
+                       useHTML: false,
+                       // Categories stay technical keys (used by clicks and thresholds): translate only the shown text
+                       formatter: function () {
+                           var label = metricText.htmlLabel(rowParameters, this.value, flipFlag !== true);
+                           return (label !== this.value) ? label : this.axis.defaultLabelFormatter.call(this);
+                       },
+                       /*formatter: function () {
+                           var valueFormatted = this.value.replace(/ /g, '<br />');
+                           return valueFormatted;
+
+                           //this.chart.xAxis[0]
+
+                           //return '<i class="fa fa-info-circle handPointer" style="font-size: ' + rowsLabelsFontSize + 'px; color: ' + rowsLabelsFontColor + '"></i> ' + valueFormatted;
+                       },*/
+                       style: {
+                            fontFamily: 'Montserrat',
+                            fontSize: styleParameters.rowsLabelsFontSize + "px",
+                            fontWeight: 'bold',
+                            color: styleParameters.rowsLabelsFontColor,
+                            "text-shadow": "1px 1px 1px rgba(0,0,0,0.25)"
+                        }
+                    }
+                },
+                yAxis: {
+                 //   min: 0,
+                    gridZIndex: 0,
+                    title: {
+                    //    text: null
+                        text: yAxisText
+                    },
+                    labels: {
+                        overflow: 'justify',
+                        style: {
+                            fontFamily: 'Montserrat',
+                            fontSize: styleParameters.colsLabelsFontSize + "px",
+                            fontWeight: 'bold',
+                            color: styleParameters.colsLabelsFontColor,
+                            "text-shadow": "1px 1px 1px rgba(0,0,0,0.25)"
+                        }
+                    }
+                },
+                tooltip: {
+                    followPointer: followPointerFlag,
+                    style: {
+                        fontFamily: 'Montserrat',
+                        fontSize: 12 + "px",
+                        color: 'black',
+                        "text-shadow": "1px 1px 1px rgba(0,0,0,0.15)",
+                        "z-index": 5
+                    },
+                    backgroundColor: {
+                        linearGradient: [0, 0, 0, 60],
+                        stops: [
+                            [0, '#FFFFFF'],
+                            [1, '#E0E0E0']
+                        ]
+                    },
+                    formatter: function (tooltip) {
+                        if (!metricText.enabled) return formatTooltipWithDisplayHeader(this, tooltip, rowParameters);
+                        var item = this.points && this.points.length ? this.points[0] : this;
+                        var key = item.key;
+                        if (typeof key === 'string') item.key = metricText.htmlLabel(rowParameters, key, flipFlag !== true);
+                        try { return tooltip.defaultFormatter.call(this, tooltip); }
+                        finally { item.key = key; }
+                    },
+                    pointFormatter: drawDiagramPointFormatter
                 },
                 plotOptions: {
                     series: {
@@ -866,74 +1273,7 @@ var <?= $_REQUEST['name_w'] ?>_loaded = false;
                                     }
                                 },
                                 click: function() {
-				    let newId;	
-                                    if (styleParameters.enableCKEditor && styleParameters.enableCKEditor == "ckeditor" && code) {
-                                        selectedData = {};
-                                        selectedData.event = "click";
-                                        var dataString = "";
-                                        if (groupByAttr == "value name") {
-                                            clickedVar = this.category;
-                                            clickedCat = this.series.name;
-                                        } else {
-                                            clickedVar = this.series.name;
-                                            clickedCat = this.category;
-                                        }
-                                        for (var n = 0; n < seriesDataArray.length; n++) {
-                                            if (seriesDataArray[n].metricType == clickedCat && seriesDataArray[n].metricName == clickedVar) {
-                                                selectedData.value = seriesDataArray[n];
-                                                if (connections != null) {
-                                                    selectedData.connections = connections;
-                                                }
-                                                selectedDataJson = JSON.stringify(selectedData);
-                                                try {
-						                            if(selectedData.value.metricName != "")
-                                                    	execute_<?= $_REQUEST['name_w'] ?>(selectedDataJson);
-                                                } catch(e) {
-                                                    console.log("Error in JS function from bar click on " + widgetName);
-                                                }
-                                            }
-                                        }
-
-                                        let j=1;
-                                        if(sessionStorage.getItem("events") == null){
-
-                                            newId = "BarClick1";
-                                            var events = [];
-                                            events.push("BarClick1");
-                                            sessionStorage.setItem("events", JSON.stringify(events));
-                                        }
-                                        else{
-                                            var events = JSON.parse(sessionStorage.getItem("events"));
-                                            for(var e in events){
-                                                if(events[e].slice(0,8) == "BarClick")
-                                                    j = j+1;
-                                            }
-                                            newId = "BarClick"+j;
-                                            events.push("BarClick" + j);
-                                            sessionStorage.setItem("events", JSON.stringify(events));
-                                            //console.log(selectedDataJson);
-                                        }
-
-                                    }
-
-                                    $('#BIMenuCnt').append('<div id="'+newId+'" class="row" data-selected="false"></div>');
-                                    $('#'+newId).append('<div class="col-md-12 orgMenuSubItemCnt">'+newId+'</div>' );
-                                    $('#'+newId).on( "click", function() {
-                                        var widgets = JSON.parse(sessionStorage.getItem("widgets"));
-                                        var index = JSON.parse(sessionStorage.getItem("events")).indexOf(newId);
-                                        for(var w in widgets){
-                                            if(widgets[w] != null){
-                                                $('body').trigger({
-                                                    type: "reloadPreviousContent_"+widgets[w],
-                                                    index: index
-                                                });
-                                            }
-                                        }
-                                    });
-                                    $( '#'+newId ).mouseover(function() {
-                                        $('#'+newId).css('cursor', 'pointer');
-                                    });
-
+                                    onBarPointClick(this.category, this.series.name);
                                 }
                             }
                         }
@@ -1086,9 +1426,10 @@ var <?= $_REQUEST['name_w'] ?>_loaded = false;
                     useHTML: false,
                     labelFormatter: function () {
                         if (checkManualLabels(rowParameters) && styleParameters.groupByAttr == "value name") {
-                            return getMetricDisplayLabel(rowParameters, findBarSingleLabel(rowParameters, this.name, styleParameters.groupByAttr));
+                            var label = findBarSingleLabel(rowParameters, this.name, styleParameters.groupByAttr);
+                            return label === this.name ? seriesDisplayName(this) : getMetricDisplayLabel(rowParameters, label);
                         } else {
-                            return getMetricDisplayLabel(rowParameters, this.name);
+                            return seriesDisplayName(this);
                         }
                     },
                     layout: 'horizontal',
@@ -1150,6 +1491,7 @@ var <?= $_REQUEST['name_w'] ?>_loaded = false;
                     }
                 });
             }
+            metricText.refreshChart(chartRef, rowParameters);
         }
 
         function populateWidget(fromCode, dateChoice, showContentOnLoad) {
@@ -1869,7 +2211,7 @@ var <?= $_REQUEST['name_w'] ?>_loaded = false;
         function resizeWidget()
 	{
             setWidgetLayout(hostFile, widgetName, widgetContentColor, widgetHeaderColor, widgetHeaderFontColor, showHeader, headerHeight, hasTimer);
-            $('#<?= $_REQUEST['name_w'] ?>_chartContainer').highcharts().reflow();
+            SnapChart.resize('#<?= $_REQUEST['name_w'] ?>_chartContainer'); // patches-echarts: was .highcharts().reflow()
 	}
         
         function buildSeriesFromAggregationData()
@@ -1998,7 +2340,7 @@ var <?= $_REQUEST['name_w'] ?>_loaded = false;
         $(document).on('resizeHighchart_' + widgetName, function(event) 
         {
             showHeader = event.showHeader;
-            $('#<?= $_REQUEST['name_w'] ?>_chartContainer').highcharts().reflow();
+            SnapChart.resize('#<?= $_REQUEST['name_w'] ?>_chartContainer'); // patches-echarts: was .highcharts().reflow()
         });
         
         //Nuova versione
@@ -2336,26 +2678,18 @@ var <?= $_REQUEST['name_w'] ?>_loaded = false;
                 $('#<?= $_REQUEST['name_w'] ?>_datetimepicker').val='';
             }
 
-            $('#<?= $_REQUEST['name_w'] ?>_datetimepicker').datetimepicker().on('dp.show',function(){
-                $('.media').css({'overflow':'visible', 'z-index':'1000000 !important'});
-				$('.widget').css({'position':'relative','overflow':'visible', 'z-index':'1000000 !important','width': '100%' });
-            }).on('dp.hide',function(){
-                $('.media').css({'overflow':'hidden', 'z-index':1});
-				$('.widget').css({'overflow':'hidden', 'z-index':1});
-            })
-
-            $('#<?= $_REQUEST['name_w'] ?>_datetimepicker').datetimepicker().on('dp.change', function (e) {  
-                var date = $('#<?= $_REQUEST['name_w'] ?>_datetimepicker').data("DateTimePicker").date();
+            seriesCalendar.on('dp.change', function (event) {
+                // Reopening the picker can reparse its input without the hidden seconds.
+                if (event.date && event.oldDate && event.date.isSame(event.oldDate, 'minute')) {
+                    return;
+                }
+                var date = event.date || null;
                 dateChoice = date;
                 timeNavCount = 0;
-                    //populateWidget(true, timeRange, null, 0);
-					var timeRange = dateChoice;
-					populateWidget(null, date);
-                    set_time(date);
-                    //loadHyperCube();
-                    //drawDiagram(true, xAxisFormat, yAxisType);
+                populateWidget(null, date);
+                set_time(date);
             });
-            $('#<?= $_REQUEST['name_w'] ?>_datetimepicker').data("DateTimePicker").clear()
+            seriesCalendar.data('DateTimePicker').clear();
 
                 if (<?= $_REQUEST['name_w'] ?>_loaded==false){
 
@@ -2393,19 +2727,21 @@ var <?= $_REQUEST['name_w'] ?>_loaded = false;
 	    <?php include '../widgets/widgetHeader.php'; ?>
 	    <?php include '../widgets/widgetCtxMenu.php'; ?>
         
-        <div id="<?= $_REQUEST['name_w'] ?>_loading" class="loadingDiv">
-            <div class="loadingTextDiv">
-                <p>Loading data, please wait</p>
+        <div style="position: relative;">
+            <div id="<?= $_REQUEST['name_w'] ?>_loading" class="loadingDiv series-loading-overlay" style="position: absolute; top: 0; left: 0; z-index: 1;">
+                <div class="loadingTextDiv">
+                    <p>Loading data, please wait</p>
+                </div>
+                <div class ="loadingIconDiv">
+                    <i class='fa fa-spinner fa-spin'></i>
+                </div>
             </div>
-            <div class ="loadingIconDiv">
-                <i class='fa fa-spinner fa-spin'></i>
+
+            <div id="<?= $_REQUEST['name_w'] ?>_content" class="content">
+                <?php include '../widgets/commonModules/widgetDimControls.php'; ?>
+                <p id="<?= $_REQUEST['name_w'] ?>_noDataAlert" style='text-align: center; font-size: 18px; display:none'>No Data Available</p>
+                <div id="<?= $_REQUEST['name_w'] ?>_chartContainer" class="chartContainer"></div>
             </div>
-        </div>
-        
-        <div id="<?= $_REQUEST['name_w'] ?>_content" class="content">
-            <?php include '../widgets/commonModules/widgetDimControls.php'; ?>	
-            <p id="<?= $_REQUEST['name_w'] ?>_noDataAlert" style='text-align: center; font-size: 18px; display:none'>No Data Available</p>
-            <div id="<?= $_REQUEST['name_w'] ?>_chartContainer" class="chartContainer"></div>
         </div>
 		<!-- -->
 		<div style="position: relative;">
@@ -2418,7 +2754,7 @@ var <?= $_REQUEST['name_w'] ?>_loaded = false;
 
                         </div>
                                 <div id='<?= $_REQUEST['name_w'] ?>_datetimepicker_cotainer' class ="form-group" style="float: left;width:30%;" hidden>  
-                                <div class ='input-group date' id='<?= $_REQUEST['name_w'] ?>_datetimepicker' data-date-container='#<?= $_REQUEST['name_w'] ?>_datetimepicker_cotainer' >
+                                <div class ='input-group date series-calendar' id='<?= $_REQUEST['name_w'] ?>_datetimepicker' data-date-container='#<?= $_REQUEST['name_w'] ?>_datetimepicker_cotainer' >
                                   <input type ='text' class="form-control" />
                                   <span class ="input-group-addon">
                                     <span class ="glyphicon glyphicon-calendar"></span>

@@ -4556,6 +4556,104 @@ try {
                }
            }
 
+           // --- patches-echarts F36: data sources table of BarSeries, PieChart, RadarSeries (posted only after a change) ---
+           $snapSourcesPost = $_POST['snapSourcesM'] ?? null;
+           if (in_array($type_widget_m, array('widgetBarSeries', 'widgetPieChart', 'widgetRadarSeries'), true)
+               && is_string($snapSourcesPost) && $snapSourcesPost !== '') {
+               $snapSources = json_decode(sanitizeJsonRelaxed($snapSourcesPost), true);
+               $snapOldRows = isset($rowParameters) ? json_decode((string) $rowParameters, true) : null;  // BarSeries: legend labels edited in its own table
+               if (is_array($snapSources) && count($snapSources) > 0 && array_keys($snapSources) === range(0, count($snapSources) - 1)) {
+                   $snapOk = true;
+                   foreach ($snapSources as $snapK => $snapRow) {
+                       $snapType = is_array($snapRow) ? ($snapRow['metricHighLevelType'] ?? null) : null;
+                       if (!is_string($snapType) || trim($snapType) === '') {
+                           $snapOk = false;
+                           break;
+                       }
+                       if (!in_array($snapType, array('Dynamic', 'KPI'), true)) {
+                           foreach (array('metricName', 'metricType', 'metricId') as $snapField) {
+                               $snapValue = $snapRow[$snapField] ?? null;
+                               if ((!is_string($snapValue) && !($snapField === 'metricId' && is_int($snapValue)))
+                                   || trim((string) $snapValue) === '') {
+                                   $snapOk = false;
+                                   break;
+                               }
+                           }
+                           if (!$snapOk) {
+                               break;
+                           }
+                           $snapSources[$snapK]['metricId'] = (string) $snapRow['metricId'];
+                       }
+                       if (is_array($snapOldRows) && isset($snapRow['metricType'])) {
+                           foreach ($snapOldRows as $snapOld) {
+                               if (is_array($snapOld) && isset($snapOld['metricType'], $snapOld['label']) && $snapOld['metricType'] === $snapRow['metricType']) {
+                                   $snapSources[$snapK]['label'] = $snapOld['label'];
+                               }
+                           }
+                       }
+                   }
+                   if ($snapOk) {
+                       $rowParameters = json_encode($snapSources);
+                       if (($_POST['snapSourcesResetM'] ?? null) === '1') {  // number of devices or value types changed: the positional labels no longer match
+                           $snapStyle = is_array($styleParametersM) ? $styleParametersM : json_decode((string) $styleParametersM, true);
+                           if (is_array($snapStyle)) {
+                               $snapStyle['editDeviceLabels'] = null;
+                               $styleParametersM = is_array($styleParametersM) ? $snapStyle : json_encode($snapStyle);
+                           }
+                       }
+                   }
+               }
+           }
+           // --- end patches-echarts F36 ---
+
+           // --- Highcharts -> ECharts migration (patches-echarts): styleParameters.chartLibrary ---
+           // Only for widget types with an ECharts version ($chartLibraryEChartsWidgets, config.php).
+           // chartLibraryM posted: "echarts"/"highcharts" = save that choice, "" = no choice (follow chartLibraryDefault).
+           // chartLibraryM not posted (the field is hidden and disabled, e.g. highchartsEnabled = false): keep the saved choice,
+           // because the code above rebuilds styleParameters from the form fields only.
+           if (isset($chartLibraryEChartsWidgets) && is_array($chartLibraryEChartsWidgets) && in_array($type_widget_m, $chartLibraryEChartsWidgets, true)) {
+               $chartLibraryNew = null;
+               if (isset($_POST['chartLibraryM'])) {
+                   $chartLibraryNew = in_array($_POST['chartLibraryM'], array('echarts', 'highcharts'), true) ? $_POST['chartLibraryM'] : null;
+               } else {
+                   $chartLibraryStmt = mysqli_prepare($link, "SELECT styleParameters FROM Dashboard.Config_widget_dashboard WHERE Id = ?");
+                   if ($chartLibraryStmt) {
+                       $chartLibraryWidgetId = (int) $widgetIdM;
+                       mysqli_stmt_bind_param($chartLibraryStmt, "i", $chartLibraryWidgetId);
+                       mysqli_stmt_execute($chartLibraryStmt);
+                       mysqli_stmt_bind_result($chartLibraryStmt, $chartLibraryOldStyle);
+                       if (mysqli_stmt_fetch($chartLibraryStmt)) {
+                           $chartLibraryOld = json_decode((string) $chartLibraryOldStyle, true);
+                           if (is_array($chartLibraryOld) && isset($chartLibraryOld['chartLibrary']) && in_array($chartLibraryOld['chartLibrary'], array('echarts', 'highcharts'), true)) {
+                               $chartLibraryNew = $chartLibraryOld['chartLibrary'];
+                           }
+                       }
+                       mysqli_stmt_close($chartLibraryStmt);
+                   }
+               }
+               if (is_array($styleParametersM)) {
+                   $chartLibraryStyle = $styleParametersM;
+               } else if ($styleParametersM === null || $styleParametersM === '' || $styleParametersM === 'null') {
+                   $chartLibraryStyle = array();
+               } else {
+                   $chartLibraryStyle = json_decode($styleParametersM, true);
+               }
+               if (is_array($chartLibraryStyle)) {
+                   unset($chartLibraryStyle['chartLibrary']);
+                   if ($chartLibraryNew !== null) {
+                       $chartLibraryStyle['chartLibrary'] = $chartLibraryNew;
+                   }
+                   if (is_array($styleParametersM)) {
+                       $styleParametersM = $chartLibraryStyle;
+                   } else if (count($chartLibraryStyle) > 0) {
+                       $styleParametersM = json_encode($chartLibraryStyle);
+                   }
+               } else {
+                   eventLog("patches-echarts: styleParameters of widget " . $widgetIdM . " is not a JSON object, chartLibrary not saved.");
+               }
+           }
+           // --- end patches-echarts ---
+
            if($_REQUEST['widgetCategoryHiddenM'] == "viewer")
            {
                $upsqDbtb = "UPDATE Dashboard.Config_widget_dashboard SET type_w = " . returnManagedStringForDb($type_widget_m) . ", size_columns = " . returnManagedNumberForDb($col_m) . ", size_rows = " . returnManagedNumberForDb($row_m)

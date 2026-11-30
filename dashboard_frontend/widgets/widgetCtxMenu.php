@@ -862,7 +862,7 @@
                     {
                         $("#<?= $_REQUEST['name_w'] ?>_chartLabelsColorMenuItem").off('chartCreated');
                         $("#<?= $_REQUEST['name_w'] ?>_chartLabelsColorMenuItem").on('chartCreated', function(){
-                            chart = $("#<?= $_REQUEST['name_w'] ?>_chartContainer").highcharts();
+                            chart = (window.SnapChart && SnapChart.ctxMenuChart ? SnapChart.ctxMenuChart("#<?= $_REQUEST['name_w'] ?>_chartContainer") : $("#<?= $_REQUEST['name_w'] ?>_chartContainer").highcharts()); // patches-echarts
                             
                             //Instanziamento color picker colore grafico + shortcuts + azioni
                             $('#<?= $_REQUEST['name_w'] ?>_header').attr('data-currentChartLabelsColor', chartLabelsFontColor); 
@@ -880,6 +880,7 @@
                                 $("#<?= $_REQUEST['name_w'] ?> .highcharts-axis-labels").css("stroke", newColor);
                                 $("#<?= $_REQUEST['name_w'] ?> .highcharts-axis-labels").css("stroke-width", "0.5px");
                                 $("#<?= $_REQUEST['name_w'] ?> .highcharts-legend-item span").css("color", newColor + " !important");
+                                if (window.SnapChart && SnapChart.ctxMenuRestyle) { SnapChart.ctxMenuRestyle("#<?= $_REQUEST['name_w'] ?>_chartContainer", {chartLabelsColor: newColor}); } // patches-echarts
                                 $('#<?= $_REQUEST['name_w'] ?>_header').attr('data-newChartLabelsColor', newColor);
                             });
 
@@ -890,6 +891,7 @@
                                 $("#<?= $_REQUEST['name_w'] ?> .highcharts-axis-labels").css("stroke", newColor);
                                 $("#<?= $_REQUEST['name_w'] ?> .highcharts-axis-labels").css("stroke-width", "0.5px");
                                 $("#<?= $_REQUEST['name_w'] ?> .highcharts-legend-item span").css("color", newColor + " !important");
+                                if (window.SnapChart && SnapChart.ctxMenuRestyle) { SnapChart.ctxMenuRestyle("#<?= $_REQUEST['name_w'] ?>_chartContainer", {chartLabelsColor: newColor}); } // patches-echarts
                                 $('#<?= $_REQUEST['name_w'] ?>_header').attr('data-newChartLabelsColor', newColor);
                             });
 
@@ -898,6 +900,7 @@
                                 $("#<?= $_REQUEST['name_w'] ?> .highcharts-axis-labels").css("stroke", $('#<?= $_REQUEST['name_w'] ?>_header').attr('data-currentChartLabelsColor'));
                                 $("#<?= $_REQUEST['name_w'] ?> .highcharts-axis-labels").css("stroke-width", "0.5px");;
                                 $('#<?= $_REQUEST['name_w'] ?>_header').attr('data-newChartLabelsColor', $('#<?= $_REQUEST['name_w'] ?>_header').attr('data-currentChartLabelsColor'));
+                                if (window.SnapChart && SnapChart.ctxMenuRestyle) { SnapChart.ctxMenuRestyle("#<?= $_REQUEST['name_w'] ?>_chartContainer", {chartLabelsColor: $('#<?= $_REQUEST['name_w'] ?>_header').attr('data-currentChartLabelsColor')}); } // patches-echarts
                             });
 
                             $('#<?= $_REQUEST['name_w'] ?>_chartLabelsColorConfirmBtn').click(function(){
@@ -960,7 +963,7 @@
                     {
                         $("#<?= $_REQUEST['name_w'] ?>_chartAxesColorMenuItem").off('chartCreated');
                         $("#<?= $_REQUEST['name_w'] ?>_chartAxesColorMenuItem").on('chartCreated', function(){
-                            chart = $("#<?= $_REQUEST['name_w'] ?>_chartContainer").highcharts();
+                            chart = (window.SnapChart && SnapChart.ctxMenuChart ? SnapChart.ctxMenuChart("#<?= $_REQUEST['name_w'] ?>_chartContainer") : $("#<?= $_REQUEST['name_w'] ?>_chartContainer").highcharts()); // patches-echarts
                             
                             //Instanziamento color picker colore grafico + shortcuts + azioni
                             $('#<?= $_REQUEST['name_w'] ?>_header').attr('data-currentChartAxesColor', chartAxesColor); 
@@ -975,6 +978,7 @@
                             }).on('changeColor', function(e){
                                 var newColor = $("#<?= $_REQUEST['name_w'] ?>_chartAxesColorPicker").colorpicker('getValue');
                                 $("#<?= $_REQUEST['name_w'] ?> .highcharts-axis-line").css("stroke", newColor);
+                                if (window.SnapChart && SnapChart.ctxMenuRestyle) { SnapChart.ctxMenuRestyle("#<?= $_REQUEST['name_w'] ?>_chartContainer", {chartAxesColor: newColor}); } // patches-echarts
                                 $('#<?= $_REQUEST['name_w'] ?>_header').attr('data-newChartAxesColor', newColor);
                             });
 
@@ -982,12 +986,14 @@
                                 var newColor = $(this).attr('data-color');
                                 $("#<?= $_REQUEST['name_w'] ?>_chartAxesColorPicker").colorpicker('setValue', newColor);    
                                 $("#<?= $_REQUEST['name_w'] ?> .highcharts-axis-line").css("stroke", newColor);
+                                if (window.SnapChart && SnapChart.ctxMenuRestyle) { SnapChart.ctxMenuRestyle("#<?= $_REQUEST['name_w'] ?>_chartContainer", {chartAxesColor: newColor}); } // patches-echarts
                                 $('#<?= $_REQUEST['name_w'] ?>_header').attr('data-newChartAxesColor', newColor);
                             });
 
                             $('#<?= $_REQUEST['name_w'] ?>_chartAxesColorCancelBtn').click(function(){
                                 $("#<?= $_REQUEST['name_w'] ?>_chartAxesColorPicker").colorpicker('setValue', $('#<?= $_REQUEST['name_w'] ?>_header').attr('data-currentChartAxesColor'));
                                 $("#<?= $_REQUEST['name_w'] ?> .highcharts-axis-line").css("stroke", $('#<?= $_REQUEST['name_w'] ?>_header').attr('data-currentChartAxesColor'));
+                                if (window.SnapChart && SnapChart.ctxMenuRestyle) { SnapChart.ctxMenuRestyle("#<?= $_REQUEST['name_w'] ?>_chartContainer", {chartAxesColor: $('#<?= $_REQUEST['name_w'] ?>_header').attr('data-currentChartAxesColor')}); } // patches-echarts
                                 $('#<?= $_REQUEST['name_w'] ?>_header').attr('data-newChartAxesColor', $('#<?= $_REQUEST['name_w'] ?>_header').attr('data-currentChartAxesColor'));
                             });
 
@@ -1041,7 +1047,7 @@
                         
                         $("#<?= $_REQUEST['name_w'] ?>_chartPlaneColorMenuItem").off('chartCreated');
                         $("#<?= $_REQUEST['name_w'] ?>_chartPlaneColorMenuItem").on('chartCreated', function(){
-                            chart = $("#<?= $_REQUEST['name_w'] ?>_chartContainer").highcharts();
+                            chart = (window.SnapChart && SnapChart.ctxMenuChart ? SnapChart.ctxMenuChart("#<?= $_REQUEST['name_w'] ?>_chartContainer") : $("#<?= $_REQUEST['name_w'] ?>_chartContainer").highcharts()); // patches-echarts
                             
                             //Instanziamento color picker colore grafico + shortcuts + azioni
                             $('#<?= $_REQUEST['name_w'] ?>_header').attr('data-currentChartPlaneColor', chartPlaneColor); 
@@ -1056,6 +1062,7 @@
                             }).on('changeColor', function(e){
                                     var newColor = $("#<?= $_REQUEST['name_w'] ?>_chartPlaneColorPicker").colorpicker('getValue');
                                     $("#<?= $_REQUEST['name_w'] ?> .highcharts-yaxis-grid .highcharts-grid-line").css("stroke", newColor);
+                                    if (window.SnapChart && SnapChart.ctxMenuRestyle) { SnapChart.ctxMenuRestyle("#<?= $_REQUEST['name_w'] ?>_chartContainer", {chartPlaneColor: newColor}); } // patches-echarts
                                     $('#<?= $_REQUEST['name_w'] ?>_header').attr('data-newChartPlaneColor', newColor);
                             });
 
@@ -1063,12 +1070,14 @@
                                 var newColor = $(this).attr('data-color');
                                 $("#<?= $_REQUEST['name_w'] ?>_chartPlaneColorPicker").colorpicker('setValue', newColor);    
                                 $("#<?= $_REQUEST['name_w'] ?> .highcharts-yaxis-grid .highcharts-grid-line").css("stroke", newColor);
+                                if (window.SnapChart && SnapChart.ctxMenuRestyle) { SnapChart.ctxMenuRestyle("#<?= $_REQUEST['name_w'] ?>_chartContainer", {chartPlaneColor: newColor}); } // patches-echarts
                                 $('#<?= $_REQUEST['name_w'] ?>_header').attr('data-newChartPlaneColor', newColor);
                             });
 
                             $('#<?= $_REQUEST['name_w'] ?>_chartPlaneColorCancelBtn').click(function(){
                                 $("#<?= $_REQUEST['name_w'] ?>_chartPlaneColorPicker").colorpicker('setValue', $('#<?= $_REQUEST['name_w'] ?>_header').attr('data-currentChartPlaneColor'));
                                 $("#<?= $_REQUEST['name_w'] ?> .highcharts-yaxis-grid .highcharts-grid-line").css("stroke", $('#<?= $_REQUEST['name_w'] ?>_header').attr('data-currentChartPlaneColor'));
+                                if (window.SnapChart && SnapChart.ctxMenuRestyle) { SnapChart.ctxMenuRestyle("#<?= $_REQUEST['name_w'] ?>_chartContainer", {chartPlaneColor: $('#<?= $_REQUEST['name_w'] ?>_header').attr('data-currentChartPlaneColor')}); } // patches-echarts
                                 $('#<?= $_REQUEST['name_w'] ?>_header').attr('data-newChartPlaneColor', $('#<?= $_REQUEST['name_w'] ?>_header').attr('data-currentChartPlaneColor'));
                             });
 
@@ -1367,7 +1376,7 @@
                     {
                         $("#<?= $_REQUEST['name_w'] ?>_chartColorMenuItem").off('chartCreated');
                         $("#<?= $_REQUEST['name_w'] ?>_chartColorMenuItem").on('chartCreated', function(){
-                            chart = $("#<?= $_REQUEST['name_w'] ?>_chartContainer").highcharts();
+                            chart = (window.SnapChart && SnapChart.ctxMenuChart ? SnapChart.ctxMenuChart("#<?= $_REQUEST['name_w'] ?>_chartContainer") : $("#<?= $_REQUEST['name_w'] ?>_chartContainer").highcharts()); // patches-echarts
                             
                             //Instanziamento color picker colore grafico + shortcuts + azioni
                             $('#<?= $_REQUEST['name_w'] ?>_header').attr('data-currentChartColor', chartColor); 
@@ -1391,8 +1400,8 @@
                                                 y2: 1
                                             },
                                             stops: [
-                                                [0, Highcharts.Color(newColor).setOpacity(0.5).get('rgba')],
-                                                [1, Highcharts.Color(newColor).setOpacity(0).get('rgba')]
+                                                [0, (window.SnapChart && SnapChart.colorWithOpacity ? SnapChart.colorWithOpacity(newColor, 0.5) : Highcharts.Color(newColor).setOpacity(0.5).get('rgba'))],
+                                                [1, (window.SnapChart && SnapChart.colorWithOpacity ? SnapChart.colorWithOpacity(newColor, 0) : Highcharts.Color(newColor).setOpacity(0).get('rgba'))]
                                             ]
                                         }
                                     });
@@ -1432,8 +1441,8 @@
                                                 y2: 1
                                             },
                                             stops: [
-                                                [0, Highcharts.Color($(this).attr('data-color')).setOpacity(0.5).get('rgba')],
-                                                [1, Highcharts.Color($(this).attr('data-color')).setOpacity(0).get('rgba')]
+                                                [0, (window.SnapChart && SnapChart.colorWithOpacity ? SnapChart.colorWithOpacity($(this).attr('data-color'), 0.5) : Highcharts.Color($(this).attr('data-color')).setOpacity(0.5).get('rgba'))],
+                                                [1, (window.SnapChart && SnapChart.colorWithOpacity ? SnapChart.colorWithOpacity($(this).attr('data-color'), 0) : Highcharts.Color($(this).attr('data-color')).setOpacity(0).get('rgba'))]
                                             ]
                                         }
                                 });    
@@ -1475,8 +1484,8 @@
                                                 y2: 1
                                             },
                                             stops: [
-                                                [0, Highcharts.Color($('#<?= $_REQUEST['name_w'] ?>_header').attr('data-currentChartColor')).setOpacity(0.5).get('rgba')],
-                                                [1, Highcharts.Color($('#<?= $_REQUEST['name_w'] ?>_header').attr('data-currentChartColor')).setOpacity(0).get('rgba')]
+                                                [0, (window.SnapChart && SnapChart.colorWithOpacity ? SnapChart.colorWithOpacity($('#<?= $_REQUEST['name_w'] ?>_header').attr('data-currentChartColor'), 0.5) : Highcharts.Color($('#<?= $_REQUEST['name_w'] ?>_header').attr('data-currentChartColor')).setOpacity(0.5).get('rgba'))],
+                                                [1, (window.SnapChart && SnapChart.colorWithOpacity ? SnapChart.colorWithOpacity($('#<?= $_REQUEST['name_w'] ?>_header').attr('data-currentChartColor'), 0) : Highcharts.Color($('#<?= $_REQUEST['name_w'] ?>_header').attr('data-currentChartColor')).setOpacity(0).get('rgba'))]
                                             ]
                                         }
                                     }); 
@@ -1567,7 +1576,7 @@
                         
                         $("#<?= $_REQUEST['name_w'] ?>_chartColorMenuItem").off('chartCreated');
                         $("#<?= $_REQUEST['name_w'] ?>_chartColorMenuItem").on('chartCreated', function(){
-                            chart = $("#<?= $_REQUEST['name_w'] ?>_chartContainer").highcharts();
+                            chart = (window.SnapChart && SnapChart.ctxMenuChart ? SnapChart.ctxMenuChart("#<?= $_REQUEST['name_w'] ?>_chartContainer") : $("#<?= $_REQUEST['name_w'] ?>_chartContainer").highcharts()); // patches-echarts
                             
                             $('#<?= $_REQUEST['name_w'] ?>_dataLabelsFontSizeMinus').off('click');
                             $('#<?= $_REQUEST['name_w'] ?>_dataLabelsFontSizeMinus').on('click', function(){

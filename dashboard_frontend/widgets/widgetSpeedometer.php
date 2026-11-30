@@ -37,6 +37,9 @@
         var hostFile = "<?= escapeForJS($_REQUEST['hostFile']) ?>";
         var widgetName = "<?= str_replace('.', '_', str_replace('-', '_', $_REQUEST['name_w'])) ?>";
         var wsRetryActive, wsRetryTime, chartRef = null;
+        // --- patches-echarts (Phase 2): chart library. Widget choice = styleParameters.chartLibrary, else the platform default.
+        var chartLibraryDefault = "<?= (isset($chartLibraryDefault) && $chartLibraryDefault === 'echarts') ? 'echarts' : 'highcharts' ?>";
+        // --- end patches-echarts ---
         var widgetProperties, fontSize, chartColor, widgetContentColor, widgetHeaderColor, widgetHeaderFontColor, showTitle, showHeader, hasTimer, thresholdObject, styleParameters, metricType, metricData, pattern, udm,
             widgetParameters, paneObj, minGauge, maxGauge, shownValue, plotOptionsObj, sizeRowsWidget, originalMetricType, alarmSet, dataLabelsFontSize, dataLabelsFontColor, chartLabelsFontSize, chartLabelsFontColor,
             plotBandObj, plotBandSet, hasNegativeValues, metricName, widgetTitle, countdownRef, udmObj, timeToReload, appId, flowId, nrMetricType, idMetric,
@@ -112,7 +115,7 @@
         $(document).on('resizeHighchart_' + widgetName, function(event) 
         {
             showHeader = event.showHeader;
-            $('#<?= str_replace('.', '_', str_replace('-', '_', $_REQUEST['name_w'])) ?>_chartContainer').highcharts().reflow();
+            SnapChart.resize('#<?= str_replace('.', '_', str_replace('-', '_', $_REQUEST['name_w'])) ?>_chartContainer'); // patches-echarts: was .highcharts().reflow()
         });
         
         //Definizioni di funzione specifiche del widget
@@ -748,6 +751,8 @@
                                 $("#<?= str_replace('.', '_', str_replace('-', '_', $_REQUEST['name_w'])) ?>_chartContainer").show();
                                 
                                 //Disegno del diagramma
+                                // patches-echarts: Highcharts code unchanged, drawn only when the widget uses Highcharts
+                                speedoDrawChart(function () {
                                 chartRef = Highcharts.chart('<?= str_replace('.', '_', str_replace('-', '_', $_REQUEST['name_w'])) ?>_chartContainer', {
                                     credits: {
                                         enabled: false
@@ -789,6 +794,7 @@
                                         enabled: false
                                     }
                                 });
+                                });  // patches-echarts: end of the Highcharts draw function
                             }
                         }
                     }
@@ -823,6 +829,163 @@
             }
         }
         
+        // --- patches-echarts (Phase 2): Highcharts or ECharts, chosen per widget ---
+        function speedoChartLibrary() {
+            return SnapChart.resolveLibrary(styleParameters ? styleParameters.chartLibrary : null, chartLibraryDefault, true);
+        }
+
+        // Round tick step (1, 2, 2.5, 5 x 10^n) >= x, like the Highcharts tick interval.
+        function speedoNiceStep(x) {
+            if (!(x > 0)) {
+                return 1;
+            }
+            var e = Math.pow(10, Math.floor(Math.log(x) / Math.LN10));
+            var f = x / e;
+            return (f <= 1 ? 1 : f <= 2 ? 2 : f <= 2.5 ? 2.5 : f <= 5 ? 5 : 10) * e;
+        }
+
+        // plotBandSet (thresholds, or the single chartColor band) -> ECharts axisLine colour stops (0..1).
+        // Overlaps: the later band wins, like Highcharts drawing order. Gaps stay transparent.
+        function speedoBandStops(min, max, bands) {
+            var span = max - min;
+            if (!(span > 0)) {
+                return [[1, 'rgba(0,0,0,0)']];
+            }
+            var list = [], edges = [0, 1], i;
+            for (i = 0; i < (bands || []).length; i++) {
+                var b = bands[i];
+                if (!b) {
+                    continue;
+                }
+                var a = Math.max(0, Math.min(1, (parseFloat(b.from) - min) / span));
+                var z = Math.max(0, Math.min(1, (parseFloat(b.to) - min) / span));
+                if (isNaN(a) || isNaN(z) || z <= a) {
+                    continue;
+                }
+                list.push({from: a, to: z, color: b.color});
+                edges.push(a, z);
+            }
+            edges.sort(function (x, y) { return x - y; });
+            var stops = [];
+            for (i = 1; i < edges.length; i++) {
+                if (edges[i] <= edges[i - 1]) {
+                    continue;
+                }
+                var mid = (edges[i] + edges[i - 1]) / 2, color = 'rgba(0,0,0,0)';
+                for (var j = 0; j < list.length; j++) {
+                    if (list[j].from <= mid && mid <= list[j].to) {
+                        color = list[j].color;
+                    }
+                }
+                if (stops.length && stops[stops.length - 1][1] === color) {
+                    stops[stops.length - 1][0] = edges[i];
+                } else {
+                    stops.push([edges[i], color]);
+                }
+            }
+            return stops.length ? stops : [[1, 'rgba(0,0,0,0)']];
+        }
+
+        // ECharts options from the same values as Highcharts (shownValue, minGauge, maxGauge, plotBandSet, udmObj, dateTime).
+        function buildEChartsOptions(radiusPx) {
+            var option = SnapChart.echartsBaseOptions({fontFamily: 'Verdana'});
+            var min = parseFloat(minGauge), max = parseFloat(maxGauge);
+            if (isNaN(min)) { min = 0; }
+            if (isNaN(max) || max <= min) { max = min + 1; }
+            // Highcharts: tickPixelInterval 30 along a 270 degree arc, labels every 2nd tick, 5 minor ticks per tick
+            var arc = 1.5 * Math.PI * (radiusPx || 90);
+            var step = speedoNiceStep((max - min) / Math.max(2, arc / 30));
+            // startOnTick / endOnTick: the axis ends on round ticks (bands keep their own from/to)
+            min = Math.floor(min / step + 1e-9) * step;
+            max = Math.ceil(max / step - 1e-9) * step;
+            var split = Math.max(1, Math.round((max - min) / step));
+            var labelsColor = '#666666';
+            option.tooltip.trigger = 'item';
+            option.tooltip.snapHcTip = {hcFont: true, color: '#7cb5ec'};  // F41
+            option.tooltip.formatter = function () {
+                return '<div>Last Date and Time: ' + dateTime + '</div>';
+            };
+            option.series = [
+                {   // pane background: light face with a grey rim
+                    type: 'pie', silent: true, z: 0, radius: ['0%', '96%'], center: ['50%', '50%'], snapHcPane: {cy: 0.5, size: 0.98, k: [0, 1.05]},  // F10
+                    label: {show: false}, labelLine: {show: false}, tooltip: {show: false}, emphasis: {disabled: true},
+                    data: [{value: 1, itemStyle: {
+                        color: new echarts.graphic.LinearGradient(0, 0, 0, 1, [{offset: 0, color: '#FFFFFF'}, {offset: 1, color: '#E6E6E6'}]),
+                        borderColor: '#CCCCCC', borderWidth: 1}}]
+                },
+                {
+                    type: 'gauge', z: 3, snapHcSpeedo: true, emphasis: {disabled: true}, radius: '90%', center: ['50%', '50%'], snapHcPane: {cy: 0.5, size: 0.98, k: 1},  // F10
+                    startAngle: 225, endAngle: -45,  // Highcharts pane -135..135
+                    min: min, max: max, splitNumber: split,
+                    axisLine: {lineStyle: {width: 10, color: speedoBandStops(min, max, plotBandSet)}},
+                    splitLine: {distance: -16, length: 6, lineStyle: {width: 2, color: '#666666'}},
+                    axisTick: {distance: -14, length: 4, splitNumber: 5, lineStyle: {width: 1, color: '#666666'}},
+                    axisLabel: {
+                        distance: 22, color: labelsColor, fontFamily: 'Verdana', fontSize: 11,
+                        formatter: function (v) {
+                            var k = Math.round((v - min) / step);
+                            return (k % 2 === 0) ? String(Math.round(v * 1000) / 1000) : '';  // labels.step: 2
+                        }
+                    },
+                    pointer: {icon: 'path://M-1,1L1,1L1,-5.6L0.5,-8L-0.5,-8L-1,-5.6Z', width: 2, length: '90%', offsetCenter: [0, '10%'], itemStyle: {color: '#000000'}},
+                    anchor: {show: true, size: 10, itemStyle: {color: '#000000'}},
+                    title: {offsetCenter: [0, '-45%'], color: labelsColor, fontSize: 12, fontFamily: '"Lucida Grande", "Lucida Sans Unicode", Arial, Helvetica, sans-serif'},
+                    detail: {offsetCenter: [0, '35%'], fontSize: 12, fontWeight: 'bold', fontFamily: 'Verdana', color: '#000000',
+                             formatter: function (v) { return String(v); }},
+                    data: [{value: shownValue, name: (udmObj && udmObj.text) ? String(udmObj.text) : ''}]
+                }
+            ];
+            return option;
+        }
+
+        // Context menu restyle (SnapChart.ctxMenuRestyle): chart colour = the no-threshold band; labels colour.
+        function speedoRestyle(chart, change) {
+            if (!change) {
+                return;
+            }
+            if (change.chartColor) {
+                chartColor = change.chartColor;
+                for (var i = 0; i < (plotBandSet || []).length; i++) {
+                    if (plotBandSet[i] && plotBandSet[i].id === 'noThrPlotBand') {
+                        plotBandSet[i].color = change.chartColor;
+                    }
+                }
+                var opt = chart.getOption().series[1];
+                chart.setOption({series: [{}, {axisLine: {lineStyle: {color: speedoBandStops(opt.min, opt.max, plotBandSet)}}}]});
+            }
+            if (change.chartLabelsColor) {
+                chart.setOption({series: [{}, {axisLabel: {color: change.chartLabelsColor}, title: {color: change.chartLabelsColor}}]});
+                SnapChart.relayout(chart);  // F44: scale labels
+            }
+        }
+
+        // Dispatcher: drawHighcharts is the original Highcharts code, run only when the widget uses Highcharts.
+        function speedoDrawChart(drawHighcharts) {
+            var lib = speedoChartLibrary();
+            var containerSel = '#<?= str_replace('.', '_', str_replace('-', '_', $_REQUEST['name_w'])) ?>_chartContainer';
+            if (lib === 'echarts') {
+                chartRef = null;
+                var box = $(containerSel);
+                var handle = SnapChart.create('echarts', containerSel, buildEChartsOptions(0.9 * Math.min(box.width(), box.height()) / 2));
+                if (handle) {
+                    box.off('snapChartRestyle').on('snapChartRestyle', function (e, change) {
+                        speedoRestyle(handle.chart, change);
+                    });
+                    // like chart.events.load in Highcharts: lets the context menu bind its colour picker
+                    $('#<?= str_replace('.', '_', str_replace('-', '_', $_REQUEST['name_w'])) ?>_chartColorMenuItem').trigger('chartCreated');
+                }
+            } else if (lib === 'highcharts') {
+                if (window.echarts && echarts.getInstanceByDom($(containerSel)[0])) {
+                    SnapChart.dispose(containerSel);
+                }
+                $(containerSel).off('snapChartRestyle');
+                drawHighcharts();
+            } else {
+                SnapChart.showNotAvailable(containerSel);
+            }
+        }
+        // --- end patches-echarts ---
+
         function resizeWidget()
 	{
             setWidgetLayout(hostFile, widgetName, widgetContentColor, widgetHeaderColor, widgetHeaderFontColor, showHeader, headerHeight, hasTimer);
@@ -1425,7 +1588,7 @@
 
                 $("#<?= str_replace('.', '_', str_replace('-', '_', $_REQUEST['name_w'])) ?>").on('customResizeEvent', function(event){
                     resizeWidget();
-                     $('#<?= str_replace('.', '_', str_replace('-', '_', $_REQUEST['name_w'])) ?>_chartContainer').highcharts().reflow();
+                     SnapChart.resize('#<?= str_replace('.', '_', str_replace('-', '_', $_REQUEST['name_w'])) ?>_chartContainer'); // patches-echarts: was .highcharts().reflow()
                 });	
 
                 $("#<?= str_replace('.', '_', str_replace('-', '_', $_REQUEST['name_w'])) ?>").off('updateFrequency');
@@ -1503,7 +1666,7 @@
                         //    <?= str_replace('.', '_', str_replace('-', '_', $_REQUEST['name_w'])) ?>(firstLoad, metricNameFromDriver, widgetTitleFromDriver, widgetHeaderColorFromDriver, widgetHeaderFontColorFromDriver, fromGisExternalContent, fromGisExternalContentServiceUri, fromGisExternalContentField, fromGisExternalContentRange, fromGisMarker, fromGisMapRef, fromGisFakeId);
 
                         var newValue = msgObj.newValue;
-                        var point = $('#<?= str_replace('.', '_', str_replace('-', '_', $_REQUEST['name_w'])) ?>_chartContainer').highcharts().series[0].points[0];
+                        // patches-echarts: removed unused "var point = $(...).highcharts().series[0].points[0];"
                         //    point.update(newValue);
                         if (newValue.metricId != null) {
                             rowParameters = JSON.stringify(newValue);

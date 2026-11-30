@@ -51,6 +51,9 @@
         var widgetProperties, metricData, metricType, series, styleParameters, legendHeight, chartType, highchartsChartType, dataLabelsRotation, 
             dataLabelsAlign, dataLabelsVerticalAlign, dataLabelsY, legendItemClickValue, stackingOption, widgetHeight, 
             xAxisDataset, lineWidth, xAxisTitle, metricName, widgetTitle, countdownRef, widgetParameters, thresholdsJson, infoJson, thresholdObject = null;
+        // --- patches-echarts (Phase 2): chart library. Widget choice = styleParameters.chartLibrary, else the platform default.
+        var chartLibraryDefault = "<?= (isset($chartLibraryDefault) && $chartLibraryDefault === 'echarts') ? 'echarts' : 'highcharts' ?>";
+        // --- end patches-echarts ---
         
         if(((embedWidget === true)&&(embedWidgetPolicy === 'auto'))||((embedWidget === true)&&(embedWidgetPolicy === 'manual')&&(showTitle === "no"))||((embedWidget === false)&&(showTitle === "no")))
 	{
@@ -762,10 +765,325 @@
             return finalLabels;
         }
         
+        // --- patches-echarts (Phase 2): Highcharts or ECharts, chosen per widget ---
+        // Tooltip point formatter, shared by Highcharts and ECharts (unchanged code).
+        var linePointFormatter = function()
+                                {
+                                    var field = this.series.name;
+                                    var desc, min, max, color, label, index, target, message, valueSource = null;
+                                    var rangeOnThisField = false;
+
+                                    if((thresholdsJson !== null)&&(thresholdsJson !== undefined)&&(thresholdsJson !== 'undefined'))
+                                    {
+                                        if(thresholdsJson.thresholdObject.firstAxis.desc === styleParameters.xAxisDataset)
+                                        {
+                                            target = thresholdsJson.thresholdObject.firstAxis;
+                                            valueSource = this.y;
+                                        }
+                                        else
+                                        {
+                                            target = thresholdsJson.thresholdObject.secondAxis;
+                                            valueSource = this.y;
+                                        }
+
+                                        if(target.fields.length > 0)
+                                        {
+                                            if(this.category.indexOf('thrLegend') > 0)
+                                            {
+                                                label = this.category.substring(this.category.indexOf('<span class="inline">'));
+                                                label = label.replace('<span class="inline">', '');
+                                                label = label.replace('</span>', ''); 
+                                                label = label.replace('<b class="caret">', '');
+                                                label = label.replace('</b></a>', '');
+                                                label = label.replace('<ul class="dropdown-menu thrLegend">', '');//Lascialo così
+                                                label = label.replace('<ul class="dropdown-menu">', '');
+                                                label = label.replace('</ul></div>', '');
+                                            }
+                                            else
+                                            {
+                                                if(this.category.indexOf('<span>') > 0)
+                                                {
+                                                    label = this.category.substring(this.category.indexOf('<span>'));
+                                                    label = label.replace("<span>", "");
+                                                    label = label.replace("</span>", "");
+                                                }
+                                                else
+                                                {
+                                                    label = this.category;
+                                                }
+                                            }
+
+                                            for(var i in target.fields)
+                                            {
+                                                if(label === target.fields[i].fieldName)
+                                                {
+                                                    if(target.fields[i].thrSeries.length > 0) 
+                                                    {
+                                                        for(var j in target.fields[i].thrSeries)
+                                                        {
+                                                            //if((parseFloat(this.y) >= target.fields[i].thrSeries[j].min)&&(parseFloat(this.y) < target.fields[i].thrSeries[j].max))
+                                                            if((parseFloat(valueSource) >= target.fields[i].thrSeries[j].min)&&(parseFloat(valueSource) < target.fields[i].thrSeries[j].max))
+                                                            {
+                                                                desc = target.fields[i].thrSeries[j].desc;
+                                                                min = target.fields[i].thrSeries[j].min;
+                                                                max = target.fields[i].thrSeries[j].max;
+                                                                color = target.fields[i].thrSeries[j].color;
+                                                                rangeOnThisField = true;
+                                                            }
+                                                        }
+                                                    }
+                                                    else
+                                                    {
+                                                        message = "This value doesn't belong to any of the defined ranges";
+                                                    }
+                                                }
+                                            }
+                                        }
+                                        else
+                                        {
+                                            rangeOnThisField = false;
+                                            message = "This value doesn't belong to any of the defined ranges";
+                                        }
+                                    }
+                                    else
+                                    {
+                                        rangeOnThisField = false;
+                                        message = "This value doesn't belong to any of the defined ranges";
+                                    }
+
+
+                                    if(rangeOnThisField)
+                                    {
+                                        if((desc !== null)&&(desc !== ''))
+                                        {
+                                            return '<span style="color:' + this.color + '">\u25CF</span><b> ' + this.series.name + '</b>: <b>' + this.y + '</b><br/>' + 
+                                                   '<span style="color:' + this.color + '">\u25CF</span> ' + 'Range: between <b>' + min + '</b> and <b>' + max + '</b><br/>' +
+                                                   '<span style="color:' + this.color + '">\u25CF</span> ' + 'Classification: <b>' + desc + '</b>';   
+                                        }
+                                        else
+                                        {
+                                            return '<span style="color:' + this.color + '">\u25CF</span><b> ' + this.series.name + '</b>: <b>' + this.y + '</b><br/>' + 
+                                                   '<span style="color:' + this.color + '">\u25CF</span> ' + 'Range: between <b>' + min + '</b> and <b>' + max + '</b><br/>';
+                                        }
+                                    }
+                                    else
+                                    {
+                                        return '<span style="color:' + this.color + '">\u25CF</span><b> ' + this.series.name + '</b>: <b>' + this.y + '</b><br/>' +
+                                               '<span style="color:' + this.color + '">\u25CF</span> ' + message + '<br/>';
+                                    }
+                                };
+
+        function lineChartLibrary() {
+            return SnapChart.resolveLibrary(styleParameters ? styleParameters.chartLibrary : null, chartLibraryDefault, true);
+        }
+
+        function lineStripHtml(s) {
+            return String(s === null || s === undefined ? '' : s).replace(/<[^>]*>/g, '').replace(/&nbsp;/g, ' ').trim();
+        }
+
+        // Context like Highcharts' "this" in a point formatter, so the widget's own formatters run unchanged.
+        function linePointContext(p, cats) {
+            var category = (cats && cats.length) ? cats[p.dataIndex] : p.dataIndex;  // no categories: Highcharts' category is the point index
+            return {y: p.value, x: p.dataIndex, category: category, key: category, color: p.color,
+                    series: {name: p.seriesName}, point: {y: p.value, category: category, color: p.color}};
+        }
+
+        // Thresholds (same data as onDraw): per category band, a dashed line at each range max ("lines")
+        // or a light band from min to max ("areas"), with the description (or the max) as label.
+        function lineThresholdMarks(nCats) {
+            if (!((thresholdsJson !== null) && (thresholdsJson !== undefined) && (thresholdsJson !== 'undefined') && thresholdsJson.thresholdObject &&
+                  ((metricNameFromDriver === "undefined") || (metricNameFromDriver === undefined) || (metricNameFromDriver === "null") || (metricNameFromDriver === null)))) {
+                return null;
+            }
+            var look = styleParameters.alrLook;
+            if (look !== 'lines' && look !== 'areas') {
+                return null;
+            }
+            var axis = (thresholdsJson.thresholdObject.firstAxis.desc === styleParameters.xAxisDataset)
+                ? thresholdsJson.thresholdObject.firstAxis : thresholdsJson.thresholdObject.secondAxis;
+            var fields = (axis && axis.fields) ? axis.fields : [];
+            var lines = [], areas = [];
+            for (var i = 0; i < Math.min(fields.length, nCats); i++) {
+                var thr = (fields[i] && fields[i].thrSeries) ? fields[i].thrSeries : [];
+                for (var j = 0; j < thr.length; j++) {
+                    var max = parseFloat(thr[j].max), min = parseFloat(thr[j].min);
+                    var color = thr[j].color || '#ff0000';
+                    var text = String(thr[j].desc !== '' && thr[j].desc !== undefined ? thr[j].desc : thr[j].max);
+                    var label = {show: true, formatter: text, color: '#000000', backgroundColor: color, padding: [1, 3],
+                                 fontFamily: 'Montserrat', fontSize: 10, fontWeight: 'bold', fontStyle: 'italic'};
+                    if (look === 'lines' && !isNaN(max)) {
+                        lines.push([{coord: [i - 0.5, max], lineStyle: {color: color, type: [6, 3], width: 1},
+                                     label: Object.assign({position: 'insideStartBottom'}, label)},
+                                    {coord: [i + 0.5, max]}]);
+                    } else if (look === 'areas' && !isNaN(max) && !isNaN(min)) {
+                        areas.push([{coord: [i - 0.5, min], itemStyle: {color: color, opacity: 0.25},
+                                     label: Object.assign({position: 'insideTopLeft'}, label)},
+                                    {coord: [i + 0.5, max]}]);
+                    }
+                }
+            }
+            return {
+                markLine: lines.length ? {silent: true, symbol: 'none', data: lines} : null,
+                markArea: areas.length ? {silent: true, data: areas} : null
+            };
+        }
+
+        // ECharts options built from the same data as Highcharts (chartSeriesObject, xAxisCategories, styleParameters).
+        function buildEChartsOptions(seriesObj, cats) {
+            var option = SnapChart.echartsBaseOptions({fontFamily: 'Montserrat'});
+            cats = cats || [];
+            // getXAxisCategories() returns [] when infoJson is null (upstream): Highcharts then labels the axis 0, 1, 2...
+            var nPoints = 0;
+            for (var c = 0; c < (seriesObj || []).length; c++) {
+                nPoints = Math.max(nPoints, ((seriesObj[c] && seriesObj[c].data) || []).length);
+            }
+            var axisCats = cats.length ? cats : Array.apply(null, Array(nPoints)).map(function (x, i) { return String(i); });
+            option.xAxis = {
+                type: 'category',
+                data: axisCats.slice(),
+                name: xAxisTitle || '',
+                nameLocation: 'end',
+                nameTextStyle: {fontFamily: 'Montserrat', fontWeight: 'bold', fontStyle: 'italic',
+                                fontSize: parseFloat(styleParameters.rowsLabelsFontSize) || 12,
+                                color: styleParameters.rowsLabelsFontColor || '#666666',
+                                align: 'right', verticalAlign: 'top', padding: [27, 0, 0, 0]},
+                nameGap: 0,  // F46
+                axisTick: {show: false}, axisLine: {lineStyle: {color: '#ccd6eb'}},  // F46
+                axisLabel: {
+                    margin: 10, fontFamily: 'Montserrat', fontWeight: 'bold',
+                    fontSize: parseFloat(styleParameters.rowsLabelsFontSize) || 12,
+                    snapKeepFontSize: true, // Highcharts renders these labels as HTML.
+                    color: styleParameters.rowsLabelsFontColor || '#666666',
+                    formatter: function (value) {
+                        return lineStripHtml(value);  // Highcharts labels are HTML (info icons, threshold drop-downs)
+                    }
+                }
+            };
+            option.yAxis = {
+                type: 'value',
+                snapHc: {threshold: (highchartsChartType === 'area' || highchartsChartType === 'column') ? 0 : null,
+                         labelFontSize: parseFloat(styleParameters.colsLabelsFontSize) || 11},  // F3: scale like Highcharts
+                splitLine: {lineStyle: {color: '#e6e6e6'}},
+                axisLabel: {
+                    fontFamily: 'Montserrat', fontWeight: 'bold',
+                    fontSize: parseFloat(styleParameters.colsLabelsFontSize) || 12,
+                    color: styleParameters.colsLabelsFontColor || '#666666'
+                }
+            };
+            option.grid = {left: 10, right: 20, top: 20, bottom: (xAxisTitle ? 60 : 40), containLabel: true,
+                           snapHcPlot: true};  // F13: plot height like Highcharts
+
+            var area = (highchartsChartType === 'area');
+            var width = parseFloat(lineWidth);
+            if (isNaN(width) || area) {
+                width = 2;  // plotOptions.line.lineWidth applies to lines only
+            }
+            var showLabels = styleParameters.dataLabels !== 'no';
+            var list = [];
+            for (var i = 0; i < (seriesObj || []).length; i++) {
+                var s = seriesObj[i];
+                var item = {
+                    type: 'line',
+                    name: s.name,
+                    symbol: 'circle',
+                    symbolSize: 7,
+                    snapHcMarker: {index: i, kind: (highchartsChartType === 'area') ? 'area' : 'line'},  // F4
+                    lineStyle: {width: width},
+                    emphasis: {disabled: true},  // states.hover.enabled: false
+                    data: (s.data || []).map(function (v) {
+                        return (v === null || v === undefined || v === '') ? null : Number(v);
+                    }),
+                    label: {
+                        show: showLabels,
+                        position: 'inside',  // F46
+                        rotate: -(parseFloat(dataLabelsRotation) || 0),
+                        fontFamily: 'Montserrat', fontWeight: 'bold', fontStyle: 'italic',
+                        fontSize: parseFloat(styleParameters.dataLabelsFontSize) || 11,
+                        color: styleParameters.dataLabelsFontColor || '#000000',
+                        formatter: function (p) {
+                            var out = labelsFormat.call(linePointContext(p, cats));
+                            return (out === null || out === undefined) ? '' : String(out);
+                        }
+                    },
+                    snapHcLabelOverlap: true  // F26: Highcharts hideOverlappingLabels (was labelLayout: {hideOverlap: true})
+                };
+                if (area) {
+                    item.z = 2 + i * 0.01;  // F46
+                    item.areaStyle = {opacity: 0.75};
+                }
+                if (stackingOption) {
+                    item.stack = 'total';
+                    item.stackOrder = 'seriesDesc';  // F46: Highcharts reversedStacks
+                }
+                if (s.color) {
+                    item.itemStyle = {color: s.color};
+                    item.lineStyle.color = s.color;
+                }
+                list.push(item);
+            }
+            var marks = lineThresholdMarks(axisCats.length);
+            if (marks && list.length) {
+                if (marks.markLine) { list[0].markLine = marks.markLine; }
+                if (marks.markArea) { list[0].markArea = marks.markArea; }
+            }
+            option.series = list;
+
+            option.tooltip.trigger = 'axis';  // F42
+            option.tooltip.snapHcNearest = true;
+            option.tooltip.snapHcTip = {gradient: true};  // F41
+            option.tooltip.formatter = function (p) {
+                p = [].concat(p)[0];  // F42
+                if (!p) { return ''; }
+                var ctx = linePointContext(p, cats);
+                return '<span style="font-size: 10px">' + lineStripHtml(ctx.category) + '</span><br/>' + linePointFormatter.call(ctx);
+            };
+
+            option.legend = {
+                show: true, bottom: 0, type: 'plain', snapWrap: true, itemGap: 24,
+                selectedMode: !(highchartsChartType === 'line'),  // Highcharts: legendItemClick returns false for lines
+                textStyle: {fontFamily: 'Montserrat', fontSize: parseFloat(styleParameters.legendFontSize) || 12,
+                            snapKeepFontSize: true, // Highcharts uses an HTML legend.
+                            color: styleParameters.legendFontColor || '#333333'},
+                formatter: function (name) {
+                    return lineStripHtml(name);
+                }
+            };
+            (function (lg) {  // F14: legend like Highcharts (itemDistance 24, rows = line height, bold, text-shadow)
+                var fs = lg.textStyle.fontSize;
+                lg.bottom = 13;
+                lg.itemGap = 0;
+                lg.textStyle.padding = [0, 24, 0, 0];
+                lg.textStyle.lineHeight = fs < 24 ? fs + 3 : Math.round(fs * 1.2);
+                lg.textStyle.fontWeight = 'bold';
+                lg.textStyle.textShadowColor = 'rgba(0,0,0,0.25)';
+                lg.textStyle.textShadowBlur = 1;
+                lg.textStyle.textShadowOffsetX = 1;
+                lg.textStyle.textShadowOffsetY = 1;
+            })(option.legend);
+            return option;
+        }
+
+        // Dispatcher: drawHighcharts is the original Highcharts code, run only when the widget uses Highcharts.
+        function lineDrawChart(seriesObj, cats, drawHighcharts) {
+            var lib = lineChartLibrary();
+            var containerSel = '#<?= $_REQUEST['name_w'] ?>_chartContainer';
+            if (lib === 'echarts') {
+                SnapChart.create('echarts', containerSel, buildEChartsOptions(seriesObj, cats));
+            } else if (lib === 'highcharts') {
+                if (window.echarts && echarts.getInstanceByDom($(containerSel)[0])) {
+                    SnapChart.dispose(containerSel);
+                }
+                drawHighcharts();
+            } else {
+                SnapChart.showNotAvailable(containerSel);
+            }
+        }
+        // --- end patches-echarts ---
+
         function resizeWidget()
 	{
             setWidgetLayout(hostFile, widgetName, widgetContentColor, widgetHeaderColor, widgetHeaderFontColor, showHeader, headerHeight, hasTimer);
-            $('#<?= $_REQUEST['name_w'] ?>_chartContainer').highcharts().reflow();
+            SnapChart.resize('#<?= $_REQUEST['name_w'] ?>_chartContainer'); // patches-echarts: was .highcharts().reflow()
 	}
         //Fine definizioni di funzione  
         
@@ -808,7 +1126,7 @@
         $(document).on('resizeHighchart_' + widgetName, function(event) 
         {
             showHeader = event.showHeader;
-            $('#<?= $_REQUEST['name_w'] ?>_chartContainer').highcharts().reflow();
+            SnapChart.resize('#<?= $_REQUEST['name_w'] ?>_chartContainer'); // patches-echarts: was .highcharts().reflow()
         });
 		
         setWidgetLayout(hostFile, widgetName, widgetContentColor, widgetHeaderColor, widgetHeaderFontColor, showHeader, headerHeight, hasTimer);
@@ -928,6 +1246,8 @@
                     }
 
                     $(function () {
+                        // patches-echarts: Highcharts code unchanged, drawn only when the widget uses Highcharts
+                        lineDrawChart(chartSeriesObject, xAxisCategories, function () {
                         Highcharts.chart('<?= $_REQUEST['name_w'] ?>_chartContainer', {
                             chart: {
                                 type: highchartsChartType,
@@ -1011,111 +1331,7 @@
                                         [1, '#E0E0E0']
                                     ]
                                 },
-                                pointFormatter: function()
-                                {
-                                    var field = this.series.name;
-                                    var desc, min, max, color, label, index, target, message, valueSource = null;
-                                    var rangeOnThisField = false;
-
-                                    if((thresholdsJson !== null)&&(thresholdsJson !== undefined)&&(thresholdsJson !== 'undefined'))
-                                    {
-                                        if(thresholdsJson.thresholdObject.firstAxis.desc === styleParameters.xAxisDataset)
-                                        {
-                                            target = thresholdsJson.thresholdObject.firstAxis;
-                                            valueSource = this.y;
-                                        }
-                                        else
-                                        {
-                                            target = thresholdsJson.thresholdObject.secondAxis;
-                                            valueSource = this.y;
-                                        }
-
-                                        if(target.fields.length > 0)
-                                        {
-                                            if(this.category.indexOf('thrLegend') > 0)
-                                            {
-                                                label = this.category.substring(this.category.indexOf('<span class="inline">'));
-                                                label = label.replace('<span class="inline">', '');
-                                                label = label.replace('</span>', ''); 
-                                                label = label.replace('<b class="caret">', '');
-                                                label = label.replace('</b></a>', '');
-                                                label = label.replace('<ul class="dropdown-menu thrLegend">', '');//Lascialo così
-                                                label = label.replace('<ul class="dropdown-menu">', '');
-                                                label = label.replace('</ul></div>', '');
-                                            }
-                                            else
-                                            {
-                                                if(this.category.indexOf('<span>') > 0)
-                                                {
-                                                    label = this.category.substring(this.category.indexOf('<span>'));
-                                                    label = label.replace("<span>", "");
-                                                    label = label.replace("</span>", "");
-                                                }
-                                                else
-                                                {
-                                                    label = this.category;
-                                                }
-                                            }
-
-                                            for(var i in target.fields)
-                                            {
-                                                if(label === target.fields[i].fieldName)
-                                                {
-                                                    if(target.fields[i].thrSeries.length > 0) 
-                                                    {
-                                                        for(var j in target.fields[i].thrSeries)
-                                                        {
-                                                            //if((parseFloat(this.y) >= target.fields[i].thrSeries[j].min)&&(parseFloat(this.y) < target.fields[i].thrSeries[j].max))
-                                                            if((parseFloat(valueSource) >= target.fields[i].thrSeries[j].min)&&(parseFloat(valueSource) < target.fields[i].thrSeries[j].max))
-                                                            {
-                                                                desc = target.fields[i].thrSeries[j].desc;
-                                                                min = target.fields[i].thrSeries[j].min;
-                                                                max = target.fields[i].thrSeries[j].max;
-                                                                color = target.fields[i].thrSeries[j].color;
-                                                                rangeOnThisField = true;
-                                                            }
-                                                        }
-                                                    }
-                                                    else
-                                                    {
-                                                        message = "This value doesn't belong to any of the defined ranges";
-                                                    }
-                                                }
-                                            }
-                                        }
-                                        else
-                                        {
-                                            rangeOnThisField = false;
-                                            message = "This value doesn't belong to any of the defined ranges";
-                                        }
-                                    }
-                                    else
-                                    {
-                                        rangeOnThisField = false;
-                                        message = "This value doesn't belong to any of the defined ranges";
-                                    }
-
-
-                                    if(rangeOnThisField)
-                                    {
-                                        if((desc !== null)&&(desc !== ''))
-                                        {
-                                            return '<span style="color:' + this.color + '">\u25CF</span><b> ' + this.series.name + '</b>: <b>' + this.y + '</b><br/>' + 
-                                                   '<span style="color:' + this.color + '">\u25CF</span> ' + 'Range: between <b>' + min + '</b> and <b>' + max + '</b><br/>' +
-                                                   '<span style="color:' + this.color + '">\u25CF</span> ' + 'Classification: <b>' + desc + '</b>';   
-                                        }
-                                        else
-                                        {
-                                            return '<span style="color:' + this.color + '">\u25CF</span><b> ' + this.series.name + '</b>: <b>' + this.y + '</b><br/>' + 
-                                                   '<span style="color:' + this.color + '">\u25CF</span> ' + 'Range: between <b>' + min + '</b> and <b>' + max + '</b><br/>';
-                                        }
-                                    }
-                                    else
-                                    {
-                                        return '<span style="color:' + this.color + '">\u25CF</span><b> ' + this.series.name + '</b>: <b>' + this.y + '</b><br/>' +
-                                               '<span style="color:' + this.color + '">\u25CF</span> ' + message + '<br/>';
-                                    }
-                                }
+                                pointFormatter: linePointFormatter
                             },
                             plotOptions: {
                                 series: {
@@ -1164,6 +1380,7 @@
                             },
                             series: chartSeriesObject
                         });
+                        });  // patches-echarts: end of the Highcharts draw function
                     });
                 }
                 else

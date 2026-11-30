@@ -38,6 +38,7 @@
         var defaultColorsArray2 = ['#dafdff', '#9dfaff', '#3ef5ff', '#02bcc7', '#07838a', '#013f42'];
         var hostFile = "<?= escapeForJS($_REQUEST['hostFile']) ?>";
         var widgetName = "<?= $_REQUEST['name_w'] ?>";
+        var metricText = createMetricLabelTranslator(widgetName, <?= json_encode((int)($_REQUEST['id_dashboard'] ?? 0)) ?>);
         var divContainer = $("#<?= $_REQUEST['name_w'] ?>_content");
         var widgetContentColor = "<?= escapeForJS($_REQUEST['color_w']) ?>";
         var widgetHeaderColor = "<?= escapeForJS($_REQUEST['frame_color_w']) ?>";
@@ -74,6 +75,9 @@
         var selectedDataJson = [];
         var fromCode = null;
         var showLegendFlag = false;
+        // --- patches-echarts (Phase 1): chart library. Widget choice = styleParameters.chartLibrary, else the platform default.
+        var chartLibraryDefault = "<?= (isset($chartLibraryDefault) && $chartLibraryDefault === 'echarts') ? 'echarts' : 'highcharts' ?>";
+        // --- end patches-echarts ---
 		//////ADD CODE//////
 				//
         $(document).off('showPieChartFromExternalContent_' + widgetName);
@@ -101,6 +105,7 @@
                                             rowParameters = rows1;
                                             $('#<?= $_REQUEST['name_w'] ?>_datetimepicker').data("DateTimePicker").date(event.datetime); 
                                             var date = $('#<?= $_REQUEST['name_w'] ?>_datetimepicker').data("DateTimePicker").date();
+                                            populateWidget(event.datetime);  // U5: redraw now that the rows are back
                                         }
                                     });
                                     //////////////////////////////
@@ -125,14 +130,14 @@
                                                     if(sessionStorage.getItem("events") == null){
                                                             newId = "PieChartSelectTime";        
                                                             events.push("PieChartSelectTime1");
-                                                            times.push(dateChoice);
+                                                            times.push(typeof dateChoice !== 'undefined' ? dateChoice : event.datetime);
                                                             sessionStorage.setItem("events", JSON.stringify(events));
                                                             sessionStorage.setItem("times", JSON.stringify(times));
                                                             $('#BIMenuCnt').append('<div id="PieChartSelectTime1" class="row" data-selected="false"></div>');
                                                             $('#PieChartSelectTime1').append('<div class="col-md-12 orgMenuSubItemCnt">PieChartSelectTime1</div>' );
                                                     }
                                                             events = JSON.parse(sessionStorage.getItem("events"));
-                                                            times = JSON.parse(sessionStorage.getItem("times"));
+                                                            times = (JSON.parse(sessionStorage.getItem("times")) || []);
                                                             console.log(events.length);
                                                             var count_events = events.length;
                                                                 let j=1;
@@ -144,7 +149,7 @@
                                                                     newId = "PieChartSelectTime"+j;
                                                                     if(!events.includes(newId)){
                                                                     events.push(newId);
-                                                                    times.push(dateChoice);
+                                                                    times.push(typeof dateChoice !== 'undefined' ? dateChoice : event.datetime);
                                                                     $('#BIMenuCnt').append('<div id="'+newId+'" class="row" data-selected="false"></div>');
                                                                     $('#'+newId).append('<div class="col-md-12 orgMenuSubItemCnt">'+newId+'</div>' );
                                                                     sessionStorage.setItem("times", JSON.stringify(times));
@@ -153,7 +158,7 @@
                                                                 }
                                                             $('#'+newId).on( "click", function() {
                                                                 var events = JSON.parse(sessionStorage.getItem("events"));
-                                                                var times = JSON.parse(sessionStorage.getItem("times"));
+                                                                var times = (JSON.parse(sessionStorage.getItem("times")) || []);
                                                                 
                                                                 for(var e =0; e<events.length; e++){ 
                                                                         if(events[e].includes("PieChartSelectTime")){   
@@ -276,11 +281,13 @@
             }
         });
 	
-	$('#<?= $_REQUEST['name_w'] ?>_datetimepicker').datetimepicker({
+        var seriesCalendar = $('#<?= $_REQUEST['name_w'] ?>_datetimepicker');
+        seriesCalendar.datetimepicker({
             showTodayButton: true,
+            useCurrent: false,
             widgetPositioning:{
                 horizontal: 'auto',
-                vertical: 'bottom'
+                vertical: 'auto'
             }
         })
 		
@@ -327,7 +334,7 @@
         $(document).off('resizeHighchart_' + widgetName);
         $(document).on('resizeHighchart_' + widgetName, function (event) {
             showHeader = event.showHeader;
-            $('#<?= $_REQUEST['name_w'] ?>_chartContainer').highcharts().reflow();
+            SnapChart.resize('#<?= $_REQUEST['name_w'] ?>_chartContainer'); // patches-echarts: was .highcharts().reflow()
         });
         //Definizioni di funzione specifiche del widget
 
@@ -392,8 +399,8 @@
             legendWidth = $("#<?= $_REQUEST['name_w'] ?>_content").width();
             //    xAxisCategories = getXAxisCategories(series, widgetHeight);
 
+            showWidgetContent(widgetName);
             if (firstLoad !== false) {
-                showWidgetContent(widgetName);
                 $('#<?= $_REQUEST['name_w'] ?>_noDataAlert').hide();
                 $("#<?= $_REQUEST['name_w'] ?>_chartContainer").show();
                 $("#<?= $_REQUEST['name_w'] ?>_table").show();
@@ -521,7 +528,7 @@
 			}
 
             let aggregationFlag = false;
-            if (rowParameters != null) {
+            if (rowParameters != null && rowParameters.length > 0) {
                 if (rowParameters[0].metricHighLevelType == "Sensor" || rowParameters[0].metricHighLevelType == "MyKPI" || rowParameters[0].metricHighLevelType == "IoT Device Variable" || rowParameters[0].metricHighLevelType == "Data Table Variable" || rowParameters[0].metricHighLevelType == "Mobile Device Variable") {
                     aggregationFlag = true;
                 }
@@ -588,8 +595,8 @@
                                         legendWidth = $("#<?= $_REQUEST['name_w'] ?>_content").width();
                                         xAxisCategories = getXAxisCategories(series, widgetHeight);
 
+                                        showWidgetContent(widgetName);
                                         if (firstLoad !== false) {
-                                            showWidgetContent(widgetName);
                                             $('#<?= $_REQUEST['name_w'] ?>_noDataAlert').hide();
                                             $("#<?= $_REQUEST['name_w'] ?>_chartContainer").show();
                                             $("#<?= $_REQUEST['name_w'] ?>_table").show();
@@ -600,7 +607,7 @@
                                             $("#<?= $_REQUEST['name_w'] ?>_table").show();
                                         }
 
-                                        drawDiagram("#<?= $_REQUEST['name_w'] ?>_chartContainer", chartSeriesObjecteriesObj, pieObj);
+                                        drawDiagram("#<?= $_REQUEST['name_w'] ?>_chartContainer", chartSeriesObject, pieObj);
                                     }
                                 },
                                 error: function (errorData) {
@@ -723,19 +730,7 @@
                             }
                             //getMyKPIValues(rowParameters, i, null, 1, function (extractedData) {
 							getMyKPIValues(rowParameters, i, fromDate_url, 1, function (extractedData) {
-                                let countEmpty = 0;
-                                if (extractedData) {
-                                    if (Object.keys(extractedData).length > 0) {
-                                        seriesDataArray.push(extractedData);
-                                    } else {
-                                        countEmpty++;
-                                    }
-                                } else {
-                                    console.log("Dati Smart City non presenti");
-                                    seriesDataArray.push(undefined);
-                                }
-                                //if (endFlag === true) {
-                                // Alla fine quando si arriva all'ultimo record ottenuto dalle varie chiamate asincrone
+                                seriesDataArray.push(extractedData);
                                 if (rowParameters.length === seriesDataArray.length) {
                                     // DO FINAL SERIALIZATION
                                     serializeAndDisplay(rowParameters, seriesDataArray, editLabels, groupByAttr, fromCode)
@@ -754,6 +749,10 @@
                     async: true,
                     dataType: 'json',
                     success: function (metricData) {
+                        if (!metricData || !metricData.data || !metricData.data.length) {
+                            showMissingPieData();
+                            return;
+                        }
                         metricType = metricData.data[0].commit.author.metricType;
 
                         shownValues = [];
@@ -878,7 +877,7 @@
                                     style: {
                                         fontFamily: 'Verdana',
                                         fontSize: styleParameters.dataLabelsFontSize + "px",
-                                        color: styleParameters.dataLabelsFontColor,
+                                        color: pieLabelColor(styleParameters.dataLabelsFontColor),
                                         fontWeight: 'bold',
                                         fontStyle: 'italic',
                                         "text-shadow": "1px 1px 1px rgba(0,0,0,0.10)",
@@ -960,13 +959,13 @@
 
                                         if (rangeOnThisField) {
                                             if ((desc !== null) && (desc !== '')) {
-                                                return '<span style="color:' + this.color + '">\u25CF</span><b> ' + this.name + '</b>: <b>' + this.y + '</b><br/>' +
+                                                return '<span style="color:' + this.color + '">\u25CF</span><b> ' + piePointDisplayName(this) + '</b>: <b>' + this.y + '</b><br/>' +
                                                     '<span style="color:' + this.color + '">\u25CF</span> ' + 'Range: between <b>' + min + '</b> and <b>' + max + '</b><br/>' +
                                                     '<span style="color:' + this.color + '">\u25CF</span> ' + 'Classification: <b>' + desc + '</b><br/>' +
                                                     '<span style="color:' + this.color + '">\u25CF</span> ' + 'Value Unit: <b>' + valueUnitInPopup + '</b><br/>' +
                                                     '<span style="color:' + this.color + '">\u25CF</span> ' + 'Date: <b>' + dataStringInPopup + '</b><br/>';
                                             } else {
-                                                return '<span style="color:' + this.color + '">\u25CF</span><b> ' + this.name + '</b>: <b>' + this.y + '</b><br/>' +
+                                                return '<span style="color:' + this.color + '">\u25CF</span><b> ' + piePointDisplayName(this) + '</b>: <b>' + this.y + '</b><br/>' +
                                                     '<span style="color:' + this.color + '">\u25CF</span> ' + 'Range: between <b>' + min + '</b> and <b>' + max + '</b><br/>' +
                                                     '<span style="color:' + this.color + '">\u25CF</span> ' + 'Value Unit: <b>' + valueUnitInPopup + '</b><br/>' +
                                                     '<span style="color:' + this.color + '">\u25CF</span> ' + 'Date: <b>' + dataStringInPopup + '</b><br/>';
@@ -976,7 +975,7 @@
                                             //        '<span style="color:' + this.color + '">\u25CF</span> ' + message + '<br/>' +
                                             //        '<span style="color:' + this.color + '">\u25CF</span> ' + 'Value Unit: <b>' + valueUnitInPopup + '</b><br/>' +
                                             //        '<span style="color:' + this.color + '">\u25CF</span> ' + 'Date: <b>' + dataStringInPopup + '</b><br/>';
-                                            return '<span style="color:' + this.color + '">\u25CF</span><b> ' + this.name + '</b>: <b>' + this.y + '</b><br/>' +
+                                            return '<span style="color:' + this.color + '">\u25CF</span><b> ' + piePointDisplayName(this) + '</b>: <b>' + this.y + '</b><br/>' +
                                                 '<span style="color:' + this.color + '">\u25CF</span> ' + 'Value Unit: <b>' + valueUnitInPopup + '</b><br/>' +
                                                 '<span style="color:' + this.color + '">\u25CF</span> ' + 'Date: <b>' + dataStringInPopup + '</b><br/>';
                                         }
@@ -1013,8 +1012,8 @@
                             $('#<?= $_REQUEST['name_w'] ?>_chartContainer').css('height', '86%');
                         }
 
+                        showWidgetContent(widgetName);
                         if (firstLoad !== false) {
-                            showWidgetContent(widgetName);
                             $('#<?= $_REQUEST['name_w'] ?>_noDataAlert').hide();
                             $("#<?= $_REQUEST['name_w'] ?>_chartContainer").show();
                             $("#<?= $_REQUEST['name_w'] ?>_legendContainer1").show();
@@ -1031,24 +1030,124 @@
                         drawDiagram("#<?= $_REQUEST['name_w'] ?>_chartContainer", seriesObj, pieObj);
 
                     },
-                    error: function () {
+                    error: function (errorData) {
                         metricData = null;
                         console.log("Error in data retrieval");
                         console.log(JSON.stringify(errorData));
-                        showWidgetContent(widgetName);
-                        $("#<?= $_REQUEST['name_w'] ?>_chartContainer").hide();
-                        $("#<?= $_REQUEST['name_w'] ?>_legendContainer1").hide();
-                        $("#<?= $_REQUEST['name_w'] ?>_legendContainer2").hide();
-                        $('#<?= $_REQUEST['name_w'] ?>_noDataAlert').show();
+                        showMissingPieData();
                     }
                 });
 
             }
         }
 
-        function drawDiagram (id, seriesObj, pieObj, fromCode){
-			//
-            $(id).highcharts({
+        function showMissingPieData() {
+            showWidgetContent(widgetName);
+            $("#" + widgetName + "_chartContainer, #" + widgetName + "_legendContainer1, #" + widgetName + "_legendContainer2").hide();
+            $("#" + widgetName + "_noDataAlert").show();
+        }
+
+        function pieLabelColor(configuredColor) {
+            var color = (configuredColor || '').toLowerCase().replace(/\s+/g, '');
+            if (color && !['black', '#000', '#000000', 'rgb(0,0,0)', 'rgba(0,0,0,1)'].includes(color)) {
+                return configuredColor;
+            }
+            var content = document.getElementById(widgetName + '_content');
+            var themeColor = content ? window.getComputedStyle(content).getPropertyValue('--snap-pie-label-color').trim() : '';
+            return themeColor || configuredColor;
+        }
+
+        function pieEChartsDisplayName(name, isMetric) {
+            return metricText.label(rowParameters, name, isMetric === true);
+        }
+
+        function piePointDisplayName(point) {
+            var options = point.options;
+            var isMetric = Boolean(options && options.s4cMetricPoint);
+            if (options && options.snapECharts) {
+                var name = pieEChartsDisplayName(point.name, isMetric);
+                return options.snapTooltip ? escapeWidgetTranslationHTML(name) : name;
+            }
+            return metricText.htmlLabel(rowParameters, point.name, isMetric);
+        }
+
+        // --- patches-echarts (Phase 1): Highcharts or ECharts, chosen per widget ---
+        // Point click, shared by both libraries (was plotOptions.series.point.events.click).
+        function onPiePointClick(pointName, pointY, seriesName, y) {
+            if(code){
+                selectedDataJson = [];
+                selectedDataJson.event = "click";
+                clickedVar = pointName;
+                var param1 = pointY;
+                clickedVarType = seriesName;
+                var dataString = "";
+                var vUnit = null;
+                if (clickedVarType == 'value name') {
+                    for (var n = 0; n < seriesDataArray.length; n++) {
+                        if (seriesDataArray[n].metricName == clickedVar) {
+                            selectedDataJson.push(seriesDataArray[n]);
+                        }
+                    }
+                } else if (clickedVarType == 'value type') {
+                    for (var n = 0; n < seriesDataArray.length; n++) {
+                        if (seriesDataArray[n].metricType == clickedVar && Math.floor(seriesDataArray[n].value) == Math.floor(y)) {   
+                            selectedDataJson.push(seriesDataArray[n]);
+                        }
+                    }
+                }
+                let j=1;
+                if(sessionStorage.getItem("events") == null){
+
+                    var events = [];
+                    events.push("PieChartClick1");
+                    sessionStorage.setItem("events", JSON.stringify(events));
+                }
+                else{
+                    var events = JSON.parse(sessionStorage.getItem("events"));
+                    for(var e in events){
+                        if(events[e].slice(0,13) == "PieChartClick")
+                            j = j+1;
+                    }
+                    events.push("PieChartClick" + j);
+                    sessionStorage.setItem("events", JSON.stringify(events));
+                }
+
+                let newId = "PieChartClick"+j;
+                $('#BIMenuCnt').append('<div id="'+newId+'" class="row" data-selected="false"></div>');
+                $('#'+newId).append('<div class="col-md-12 orgMenuSubItemCnt">'+newId+'</div>' );
+                $('#'+newId).on( "click", function() {
+                    var widgets = JSON.parse(sessionStorage.getItem("widgets"));
+                    var index = JSON.parse(sessionStorage.getItem("events")).indexOf(newId);
+                    for(var w in widgets){
+                        if(widgets[w] != null){
+                            $('body').trigger({
+                                type: "reloadPreviousContent_"+widgets[w],
+                                index: index
+                            });
+                        }
+                    }
+                        
+                });
+                $( '#'+newId ).mouseover(function() {
+                    $('#'+newId).css('cursor', 'pointer');
+                });
+                if (connections != null) {
+                    selectedDataJson.connections = connections;
+                }
+                //selectedDataJson = JSON.stringify(selectedDataJson);
+                if(code) {
+                    try {
+                        execute_<?= $_REQUEST['name_w'] ?>(selectedDataJson);
+                    } catch (e) {
+                        console.log("Error in JS function from pie click on " + widgetName);
+                    }
+                }
+            }
+        }
+
+        // Original Highcharts options, unchanged except the click handler above.
+        function buildHighchartsOptions(seriesObj, pieObj, fromCode) {
+            return {
                 chart: {
                     plotBackgroundColor: null,
                     plotBorderWidth: null,
@@ -1074,75 +1173,7 @@
                         point: {
                             events: {
                                 click: function() {
-                                    if(code){
-                                        selectedDataJson = [];
-                                        selectedDataJson.event = "click";
-                                        clickedVar = this.options.name;
-                                        var param1 = this.options.y;
-                                        clickedVarType = this.series.name;
-                                        var dataString = "";
-                                        var vUnit = null;
-                                        if (clickedVarType == 'value name') {
-                                            for (var n = 0; n < seriesDataArray.length; n++) {
-                                                if (seriesDataArray[n].metricName == clickedVar) {
-                                                    selectedDataJson.push(seriesDataArray[n]);
-                                                }
-                                            }
-                                        } else if (clickedVarType == 'value type') {
-                                            for (var n = 0; n < seriesDataArray.length; n++) {
-                                                if (seriesDataArray[n].metricType == clickedVar && Math.floor(seriesDataArray[n].value) == Math.floor(this.y)) {   
-                                                    selectedDataJson.push(seriesDataArray[n]);
-                                                }
-                                            }
-                                        }
-                                        let j=1;
-                                        if(sessionStorage.getItem("events") == null){
-
-                                            var events = [];
-                                            events.push("PieChartClick1");
-                                            sessionStorage.setItem("events", JSON.stringify(events));
-                                        }
-                                        else{
-                                            var events = JSON.parse(sessionStorage.getItem("events"));
-                                            for(var e in events){
-                                                if(events[e].slice(0,13) == "PieChartClick")
-                                                    j = j+1;
-                                            }
-                                            events.push("PieChartClick" + j);
-                                            sessionStorage.setItem("events", JSON.stringify(events));
-                                        }
-
-                                        let newId = "PieChartClick"+j;
-                                        $('#BIMenuCnt').append('<div id="'+newId+'" class="row" data-selected="false"></div>');
-                                        $('#'+newId).append('<div class="col-md-12 orgMenuSubItemCnt">'+newId+'</div>' );
-                                        $('#'+newId).on( "click", function() {
-                                            var widgets = JSON.parse(sessionStorage.getItem("widgets"));
-                                            var index = JSON.parse(sessionStorage.getItem("events")).indexOf(newId);
-                                            for(var w in widgets){
-                                                if(widgets[w] != null){
-                                                    $('body').trigger({
-                                                        type: "reloadPreviousContent_"+widgets[w],
-                                                        index: index
-                                                    });
-                                                }
-                                            }
-                                                
-                                        });
-                                        $( '#'+newId ).mouseover(function() {
-                                            $('#'+newId).css('cursor', 'pointer');
-                                        });
-                                        if (connections != null) {
-                                            selectedDataJson.connections = connections;
-                                        }
-                                        //selectedDataJson = JSON.stringify(selectedDataJson);
-                                        if(code) {
-                                            try {
-                                                execute_<?= $_REQUEST['name_w'] ?>(selectedDataJson);
-                                            } catch (e) {
-                                                console.log("Error in JS function from pie click on " + widgetName);
-                                            }
-                                        }
-                                    }
+                                    onPiePointClick(this.options.name, this.options.y, this.series.name, this.y);
                                 }
                             }
                         }
@@ -1150,7 +1181,10 @@
                 },
                 series: seriesObj,
                 legend: {
-                    enabled: true
+                    enabled: true,
+                    labelFormatter: function () {
+                        return piePointDisplayName(this);
+                    }
                 },
                 exporting: {
                     enabled: false
@@ -1158,8 +1192,316 @@
                 credits: {
                     enabled: false
                 }
+            };
+        }
+
+        // Highcharts size/innerSize (diameter in px, or "%") -> ECharts radius (px, or "%").
+        function pieEcRadius(value) {
+            if (value === undefined || value === null || value === '') {
+                return null;
+            }
+            if (typeof value === 'string' && value.indexOf('%') >= 0) {
+                return value;
+            }
+            var n = parseFloat(value);
+            return isNaN(n) ? null : Math.max(0, n / 2);
+        }
+
+        // Context like Highcharts' "this" in a point formatter, so the widget's own formatters run unchanged.
+        function piePointContext(p, tooltip) {
+            var options = {s4cMetricPoint: Boolean(p.data && p.data.s4cMetricPoint), snapECharts: true, snapTooltip: tooltip};
+            var point = {name: p.name, y: p.value, color: p.color, percentage: p.percent, options: options};
+            return {name: p.name, y: p.value, color: p.color, percentage: p.percent, options: options, point: point, series: {name: p.seriesName}};
+        }
+
+        // ECharts options built from the same rings (seriesObj) and pie settings (pieObj) as Highcharts.
+        // F11: Highcharts pie label width rules
+        var pieHcSingleLine = {};
+        function pieHcLabelWrap(text, font, chartWidth) {
+            text = String(text);
+            if (!chartWidth || !/[\s-]/.test(text) || typeof document === 'undefined') {
+                return text;
+            }
+            var ctx = (pieHcLabelWrap.c = pieHcLabelWrap.c || document.createElement('canvas').getContext('2d'));
+            if (!ctx) {
+                return text;
+            }
+            ctx.font = font;
+            var maxWidth = Math.round(chartWidth / 3);
+            if (ctx.measureText(text).width <= maxWidth) {
+                return text;
+            }
+            var limit = Math.round(maxWidth * 0.7), parts = text.split(/(?<=-)|(?=\s)/), lines = [], cur = '';
+            parts.forEach(function (part) {
+                var next = cur + part;
+                if (cur && ctx.measureText(next.replace(/^\s+/, '')).width > limit) {
+                    lines.push(cur.replace(/\s+$/, ''));
+                    cur = part.replace(/^\s+/, '');
+                } else {
+                    cur = next;
+                }
+            });
+            lines.push(cur);
+            return lines.join('\n');
+        }
+
+        function buildEChartsOptions(seriesObj, pieObj) {
+            var chartContainer = typeof document !== 'undefined' ?
+                document.getElementById("<?= $_REQUEST['name_w'] ?>_chartContainer") : null;
+            var chartFont = chartContainer && typeof window.getComputedStyle === 'function' ?
+                window.getComputedStyle(chartContainer).getPropertyValue('--snap-chart-font-family').trim() : '';
+            var themeFontSize = SnapChart.themeFontSize(chartContainer);
+            pieHcSingleLine = {};  // F11: new data, new labels
+            var option = SnapChart.echartsBaseOptions({});
+            var rings = [];
+            var legendMetricPoints = new Map();
+            var labelsEnabled = !styleParameters || styleParameters.dataLabels !== 'no';
+            var showLegend = !!(pieObj && pieObj.showInLegend);
+            var hcStart = (pieObj && !isNaN(parseFloat(pieObj.startAngle))) ? parseFloat(pieObj.startAngle) : 0;
+            var hcEnd = (pieObj && !isNaN(parseFloat(pieObj.endAngle))) ? parseFloat(pieObj.endAngle) : null;
+
+            for (var r = 0; r < seriesObj.length; r++) {
+                var s = seriesObj[r] || {};
+                var dl = s.dataLabels || {};
+                var style = dl.style || {};
+                var distance = (dl.distance === undefined || dl.distance === null || isNaN(parseFloat(dl.distance))) ? 30 : parseFloat(dl.distance);
+                var outside = distance >= 0;
+                var showLabel = labelsEnabled && dl.enabled !== false && !Number.isNaN(dl.distance);
+                var outer = pieEcRadius(s.size);
+                var inner = pieEcRadius(s.innerSize) || 0;
+                if (outer === null) {
+                    outer = outside ? '75%' : '100%';
+                } else if (outer === '100%' && outside) {
+                    outer = '75%';  // Highcharts shrinks the pie to make room for outside labels
+                }
+                if (typeof inner === 'string' && typeof outer === 'string') {
+                    inner = (parseFloat(inner) * parseFloat(outer) / 100) + '%';  // Highcharts innerSize % is relative to the pie size
+                }
+                if (s.showInLegend) {
+                    showLegend = true;
+                }
+
+                var data = [];
+                for (var i = 0; i < (s.data || []).length; i++) {
+                    var d = s.data[i] || {};
+                    var v = (d.y === null || d.y === undefined || d.y === '') ? null : Number(d.y);
+                    var item = {name: (d.name === undefined || d.name === null) ? '' : String(d.name),
+                                value: v, s4cMetricPoint: Boolean(d.s4cMetricPoint)};
+                    // A legend item controls all slices with that name, including manually named slices.
+                    legendMetricPoints.set(item.name, item.s4cMetricPoint && legendMetricPoints.get(item.name) !== false);
+                    if (d.color) {
+                        item.itemStyle = {color: d.color};
+                    }
+                    data.push(item);
+                }
+
+                var labelFont = chartFont || style.fontFamily || 'Verdana, sans-serif';
+                var labelFontSize = themeFontSize || parseFloat(style.fontSize) || 11;
+                rings.push({
+                    type: 'pie',
+                    name: s.name,
+                    data: data,
+                    radius: [inner, outer],
+                    center: (pieObj && pieObj.center) ? pieObj.center : ['50%', '50%'],
+                    // F19: centre and labels placed like Highcharts (adapter slot F19)
+                    snapHcPie: {distance: distance, center: (pieObj && pieObj.center) ? pieObj.center : ['50%', '50%'], startAngle: hcStart, endAngle: hcEnd,
+                        slicedOffset: (pieObj && !isNaN(parseFloat(pieObj.slicedOffset))) ? parseFloat(pieObj.slicedOffset) : 10},
+                    startAngle: 90 - hcStart,
+                    endAngle: hcEnd === null ? 'auto' : 90 - hcEnd,
+                    clockwise: true,
+                    selectedMode: (pieObj && pieObj.allowPointSelect) ? 'single' : false,
+                    avoidLabelOverlap: outside,
+                    stillShowZeroSum: false,  // F20: all values 0 -> no slices, like Highcharts
+                    itemStyle: {borderColor: '#ffffff', borderWidth: (s.borderWidth === undefined) ? 1 : s.borderWidth},
+                    label: {
+                        show: showLabel,
+                        position: outside ? 'outside' : 'inside',
+                        fontFamily: labelFont,
+                        fontSize: labelFontSize,
+                        color: style.color || '#000000',
+                        fontWeight: style.fontWeight || 'bold',
+                        fontStyle: style.fontStyle || 'normal',
+                        // F11: Highcharts label width rules (wrap at spaces/hyphens over 1/3 of the chart, ellipsis at the edge)
+                        overflow: 'truncate', ellipsis: '\u2026',
+                        formatter: (function (formatter, font) {
+                            return function (p) {
+                                var out = formatter ? formatter.call(piePointContext(p)) : p.value;
+                                var box = (typeof $ === 'function') ? $("#<?= $_REQUEST['name_w'] ?>_chartContainer") : null;
+                                if (out === null || out === undefined) {
+                                    return '';
+                                }
+                                // a label that crosses the edge is one line with an ellipsis in Highcharts (no wrapping)
+                                return pieHcSingleLine[p.seriesIndex + '_' + p.dataIndex] ? String(out) :
+                                    pieHcLabelWrap(String(out), font, box && box.length ? box.width() : 0);
+                            };
+                        })(dl.formatter, (style.fontStyle || 'normal') + ' ' + (style.fontWeight || 'bold') + ' ' + labelFontSize + 'px ' + labelFont)
+                    },
+                    labelLayout: function (p) {  // F11: shorten with an ellipsis what crosses the plot edge (crop)
+                        var box = (typeof $ === 'function') ? $("#<?= $_REQUEST['name_w'] ?>_chartContainer") : null, W = box && box.length ? box.width() : 0, r = p.labelRect;
+                        if (!W || !r) {
+                            return {};
+                        }
+                        var left = 15, right = W - 15;
+                        if (r.x >= left && r.x + r.width <= right) {
+                            return {};
+                        }
+                        var key = p.seriesIndex + '_' + p.dataIndex;
+                        if (!pieHcSingleLine[key] && String(p.text || '').indexOf('\n') >= 0) {
+                            pieHcSingleLine[key] = true;  // redraw it on one line, then shorten it
+                            setTimeout(function () {
+                                var ec = SnapChart.getInstance("#<?= $_REQUEST['name_w'] ?>_chartContainer");
+                                if (ec && ec.setOption && !ec.isDisposed()) {
+                                    ec.setOption({series: ec.getOption().series.map(function () { return {label: {}}; })});
+                                }
+                            }, 0);
+                        }
+                        var cx = r.x + r.width / 2;
+                        var w = (p.align === 'left') ? right - r.x : (p.align === 'right') ? r.x + r.width - left : 2 * Math.min(cx - left, right - cx);
+                        return {width: Math.max(0, Math.floor(w))};
+                    },
+                    labelLine: {show: showLabel && outside, length: Math.max(5, distance / 2), length2: Math.max(5, distance / 2)},
+                    tooltip: {
+                        formatter: (function (tt) {
+                            return function (p) {
+                                var ctx = piePointContext(p, true);
+                                if (tt && typeof tt.pointFormatter === 'function') {
+                                    return tt.pointFormatter.call(ctx);
+                                }
+                                var fmt = (tt && tt.pointFormat) ? tt.pointFormat
+                                    : '<span style="color:{point.color}">\u25CF</span> {series.name}: <b>{point.y}</b><br/>';
+                                return fmt.replace(/\{point\.color\}/g, p.color).replace(/\{series\.name\}/g, p.seriesName)
+                                          .replace(/\{point\.name\}/g, function () {
+                                              return ctx.options.s4cMetricPoint ? piePointDisplayName(ctx) : p.name;
+                                          })
+                                          .replace(/\{point\.y\}/g, p.value);
+                            };
+                        })(s.tooltip)
+                    }
+                });
+            }
+
+            option.tooltip.trigger = 'item';
+            option.legend = {
+                show: showLegend, type: 'scroll', bottom: 0,
+                formatter: function (name) {
+                    return pieEChartsDisplayName(name, legendMetricPoints.get(name));
+                }
+            };
+            var allValues = rings.reduce(function (a, ring) { return a.concat(ring.data.map(function (x) { return x.value; })); }, []);
+            if (allValues.some(function (v) { return v === null; }) && allValues.every(function (v) { return !v; })) {  // F39
+                rings.forEach(function (ring) { ring.label.show = false; if (ring.labelLine) { ring.labelLine.show = false; } });
+            }
+            option.series = rings;
+            return option;
+        }
+
+        function pieChartLibrary() {
+            return SnapChart.resolveLibrary(styleParameters ? styleParameters.chartLibrary : null, chartLibraryDefault, true);
+        }
+
+        // F35: legend click -> slices hidden, pie redistributed (ECharts only). Container 1 = first ring (or the only one),
+        // container 2 = second ring, whose points are J per first-ring point. State kept across refreshes.
+        var pieLegendHidden = {1: Object.create(null), 2: Object.create(null)}, pieLegendLast = null;
+
+        function pieLegendFiltered(seriesObj) {
+            var h1 = pieLegendHidden[1], h2 = pieLegendHidden[2];
+            var d0 = (seriesObj[0] && seriesObj[0].data) || [], d1 = (seriesObj[1] && seriesObj[1].data) || [];
+            var J = (seriesObj.length === 2 && d0.length && d1.length % d0.length === 0) ? d1.length / d0.length : 0;
+            var keep0 = [], keep1 = [], i, j;
+            for (i = 0; i < d0.length; i++) {
+                if (h1[String(d0[i] && d0[i].name)]) {
+                    continue;
+                }
+                var sum = 0, dropped = false;
+                for (j = 0; j < J; j++) {
+                    var p = d1[i * J + j];
+                    if (h2[String(p && p.name)]) {
+                        dropped = true;
+                    } else {
+                        keep1.push(p);
+                        sum += Number(p && p.y) || 0;
+                    }
+                }
+                keep0.push(dropped ? Object.assign({}, d0[i], {y: sum}) : d0[i]);
+            }
+            return seriesObj.map(function (s, r) {
+                return r === 0 ? Object.assign({}, s, {data: keep0}) : (r === 1 && J ? Object.assign({}, s, {data: keep1}) : s);
             });
         }
+
+        function pieLegendName(which, item) {
+            var legendItem = $(item), name = legendItem.data('s4cMetricName');
+            if (typeof name !== 'string') {
+                name = legendItem.find('.legendLabelContainer').clone().children('ul').remove().end().text().trim();
+            }
+            var s = pieLegendLast && pieLegendLast.seriesObj[which - 1];
+            var names = ((s && s.data) || []).map(function (d) { return String(d && d.name); });
+            if (names.indexOf(name) >= 0) {
+                return name;
+            }
+            var k = legendItem.index();
+            return k >= 0 && k < names.length ? names[k] : null;
+        }
+
+        function pieLegendBind() {
+            [1, 2].forEach(function (which) {
+                var box = $("#<?= $_REQUEST['name_w'] ?>_legendContainer" + which);
+                box.off('click.snapPie').on('click.snapPie', '.legendSingleContainer', function (e) {
+                    if ($(e.target).closest('.dropdown-toggle, .dropdown-menu, i.fa-info-circle').length || pieChartLibrary() !== 'echarts') {
+                        return;
+                    }
+                    var ec = SnapChart.getInstance("#<?= $_REQUEST['name_w'] ?>_chartContainer"), name = pieLegendName(which, this);
+                    if (!pieLegendLast || name === null || !ec || !ec.setOption) {
+                        return;
+                    }
+                    if (pieLegendHidden[which][name]) {
+                        delete pieLegendHidden[which][name];
+                    } else {
+                        pieLegendHidden[which][name] = true;
+                    }
+                    ec.setOption(buildEChartsOptions(pieLegendFiltered(pieLegendLast.seriesObj), pieLegendLast.pieObj), {notMerge: true});
+                    SnapChart.relayout(ec);
+                    pieLegendStyle();
+                });
+            });
+            pieLegendStyle();
+        }
+
+        function pieLegendStyle() {
+            [1, 2].forEach(function (which) {
+                $("#<?= $_REQUEST['name_w'] ?>_legendContainer" + which + " .legendSingleContainer").each(function () {
+                    var name = pieLegendName(which, this), off = name !== null && pieLegendHidden[which][name];
+                    $(this).css({cursor: 'pointer', opacity: off ? 0.35 : ''});
+                });
+            });
+        }
+
+        function drawDiagram (id, seriesObj, pieObj, fromCode){
+            var lib = pieChartLibrary();
+            if (lib === 'echarts') {
+                onDraw(fromCode);  // Highcharts runs it from chart.events.load, which is evaluated before the chart is built
+                pieLegendLast = {seriesObj: seriesObj, pieObj: pieObj};  // F35
+                var handle = SnapChart.create('echarts', id, buildEChartsOptions(pieLegendFiltered(seriesObj), pieObj));
+                pieLegendBind();
+                if (handle) {
+                    metricText.refreshECharts(handle, rowParameters);
+                    handle.chart.on('click', function (params) {
+                        if (params.componentType === 'series') {
+                            onPiePointClick(params.name, params.value, params.seriesName, params.value);
+                        }
+                    });
+                }
+            } else if (lib === 'highcharts') {
+                if (window.echarts && echarts.getInstanceByDom($(id)[0])) {
+                    SnapChart.dispose(id);
+                }
+                $(id).highcharts(buildHighchartsOptions(seriesObj, pieObj, fromCode));
+                metricText.refreshChart($(id).highcharts(), rowParameters);
+            } else {
+                SnapChart.showNotAvailable(id);
+            }
+        }
+        // --- end patches-echarts ---
 
         function labelsFormat()
         {
@@ -1243,6 +1585,7 @@
 
                     seriesValues.push({
                         name: seriesValuesName,
+                        s4cMetricPoint: flipFlag === true && seriesValuesName === series.secondAxis.labels[i],
                         color: color,
                         y: totals[i]
                     });
@@ -1279,7 +1622,10 @@
                     borderWidth: 1,
                     tooltip: {
                         headerFormat: null,
-                        pointFormat: "<span style='color:{point.color}'>\u25CF</span> {series.name}: <b>{point.name}</b><br/>"
+                        pointFormatter: function () {
+                            var seriesName = getMetricDisplayLabel(rowParameters, this.series.name), pointName = piePointDisplayName(this);
+                            return "<span style='color:" + this.color + "'>\u25CF</span> " + (seriesName != null ? seriesName : '') + ": <b>" + (pointName != null ? pointName : '') + "</b><br/>";
+                        }
                     },
                     dataLabels: {
                         useHTML: false,
@@ -1294,22 +1640,22 @@
                                     break;
 
                                 case 'value':
-                                    return this.point.name;
+                                    return piePointDisplayName(this.point);
                                     break;
 
                                 case 'full':
-                                    return this.point.name;
+                                    return piePointDisplayName(this.point);
                                     break;
 
                                 default:
-                                    return this.point.name;
+                                    return piePointDisplayName(this.point);
                                     break;
                             }
                         },
                         style: {
                             fontFamily: 'Verdana',
                             fontSize: styleParameters.dataLabelsFontSize + "px",
-                            color: styleParameters.dataLabelsFontColor,
+                            color: pieLabelColor(styleParameters.dataLabelsFontColor),
                             fontWeight: 'bold',
                             fontStyle: 'italic',
                             "text-shadow": "1px 1px 1px rgba(0,0,0,0.10)",
@@ -1343,6 +1689,7 @@
 
                         seriesValues.push({
                             name: series.firstAxis.labels[j],
+                            s4cMetricPoint: flipFlag !== true,
                             color: color,
                             y: series.secondAxis.series[i][j]
                         });
@@ -1470,7 +1817,7 @@
                             {
                                 if((desc !== null)&&(desc !== ''))
                                 {
-                                    return '<span style="color:' + this.color + '">\u25CF</span><b> ' + this.name + '</b>: <b>' + this.y + '</b><br/>' +
+                                    return '<span style="color:' + this.color + '">\u25CF</span><b> ' + piePointDisplayName(this) + '</b>: <b>' + this.y + '</b><br/>' +
                                            '<span style="color:' + this.color + '">\u25CF</span> ' + 'Range: between <b>' + min + '</b> and <b>' + max + '</b><br/>' +
                                            '<span style="color:' + this.color + '">\u25CF</span> ' + 'Classification: <b>' + desc + '</b>' +
                                            '<span style="color:' + this.color + '">\u25CF</span> ' + 'Value Unit: <b>' + valueUnitInPopup + '</b><br/>' +
@@ -1478,7 +1825,7 @@
                                 }
                                 else
                                 {
-                                    return '<span style="color:' + this.color + '">\u25CF</span><b> ' + this.name + '</b>: <b>' + this.y + '</b><br/>' +
+                                    return '<span style="color:' + this.color + '">\u25CF</span><b> ' + piePointDisplayName(this) + '</b>: <b>' + this.y + '</b><br/>' +
                                            '<span style="color:' + this.color + '">\u25CF</span> ' + 'Range: between <b>' + min + '</b> and <b>' + max + '</b><br/>' +
                                            '<span style="color:' + this.color + '">\u25CF</span> ' + 'Value Unit: <b>' + valueUnitInPopup + '</b><br/>' +
                                            '<span style="color:' + this.color + '">\u25CF</span> ' + 'Date: <b>' + dataStringInPopup + '</b><br/>';
@@ -1490,7 +1837,7 @@
                              //          '<span style="color:' + this.color + '">\u25CF</span> ' + message + '<br/>' +
                              //          '<span style="color:' + this.color + '">\u25CF</span> ' + 'Value Unit: <b>' + valueUnitInPopup + '</b><br/>' +
                              //          '<span style="color:' + this.color + '">\u25CF</span> ' + 'Date: <b>' + dataStringInPopup + '</b><br/>';
-                                return '<span style="color:' + this.color + '">\u25CF</span><b> ' + this.name + '</b>: <b>' + this.y + '</b><br/>' +
+                                return '<span style="color:' + this.color + '">\u25CF</span><b> ' + piePointDisplayName(this) + '</b>: <b>' + this.y + '</b><br/>' +
                                     '<span style="color:' + this.color + '">\u25CF</span> ' + 'Value Unit: <b>' + valueUnitInPopup + '</b><br/>' +
                                     '<span style="color:' + this.color + '">\u25CF</span> ' + 'Date: <b>' + dataStringInPopup + '</b><br/>';
                             }
@@ -1513,7 +1860,7 @@
                                     break;
 
                                 case 'full':
-                                    return this.point.name + ": " + this.y;
+                                    return (this.point.options && this.point.options.s4cMetricPoint ? piePointDisplayName(this.point) : this.point.name) + ": " + this.y;
                                     break;
 
                                 default:
@@ -1524,7 +1871,7 @@
                         style: {
                             fontFamily: 'Verdana',
                             fontSize: styleParameters.dataLabelsFontSize + "px",
-                            color: styleParameters.dataLabelsFontColor,
+                            color: pieLabelColor(styleParameters.dataLabelsFontColor),
                             fontWeight: 'bold',
                             fontStyle: 'italic',
                             "text-shadow": "1px 1px 1px rgba(0,0,0,0.10)",
@@ -1576,6 +1923,8 @@
 
         //Disegno ad hoc della legenda, con inserimento dei pulsanti info e dei menu a comparsa delle legende sulle soglie nel caso delle serie.
         function onDraw(fromCode) {
+            var legendFontColor = pieLabelColor(styleParameters.legendFontColor);
+            var translateMetricLegend = metricText.enabled;
         //    if (!fromCode) {
                 var colorContainer, labelContainer, infoContainer, infoIcon, label, id, singleInfo, item,
                     thresholdObject,
@@ -1632,8 +1981,8 @@
                             item = $('<div class="legendSingleContainer"></div>');
                             item.append(colorContainer);
                             item.append(labelContainer);
-                            item.css("color", styleParameters.legendFontColor);
-                            item.find('a').css("color", styleParameters.legendFontColor);
+                            item.css("color", legendFontColor);
+                            item.find('a').css("color", legendFontColor);
                             item.find('a.thrLegendElement').css("color", "black");
                             if (i < shownValues.length - 1) {
                                 item.css("margin-right", "10px");
@@ -1693,6 +2042,7 @@
                             }
 
                             item = $('<div class="legendSingleContainer"></div>');
+                            if (translateMetricLegend && flipFlag === true) item.data('s4cMetricName', label);
 
                             if (('<?= sanitizeJsonRelaxed2($_REQUEST['infoJson']) ?>' !== 'null') && ('<?= sanitizeJsonRelaxed2($_REQUEST['infoJson']) ?>' !== '')) {
                                 id = label.replace(/\s/g, '_');
@@ -1700,7 +2050,7 @@
 
                                 if ((singleInfo !== '') && ((metricNameFromDriver === "undefined") || (metricNameFromDriver === undefined) || (metricNameFromDriver === "null") || (metricNameFromDriver === null))) {
                                     infoIcon = $('<i class="fa fa-info-circle handPointer" data-axis="y" data-label="' + label + '" style="font-size: 12px; margin-left: 3px"></i>');
-                                    infoIcon.css("color", styleParameters.legendFontColor);
+                                    infoIcon.css("color", legendFontColor);
                                     infoContainer = $('<div class="legendInfoContainer"></div>');
                                     infoContainer.append(infoIcon);
                                     item.append(colorContainer);
@@ -1716,10 +2066,10 @@
                                 item.append(labelContainer);
                             }
 
-                            item.css("color", styleParameters.legendFontColor);
-                            item.find('a').css("color", styleParameters.legendFontColor);
+                            item.css("color", legendFontColor);
+                            item.find('a').css("color", legendFontColor);
                             item.find('a.thrLegendElement').css("color", "black");
-                            item.find('i.fa-info-circl').css("color", styleParameters.legendFontColor);
+                            item.find('i.fa-info-circl').css("color", legendFontColor);
 
                             if (i < series.secondAxis.labels.length - 1) {
                                 item.css("margin-right", "10px");
@@ -1785,6 +2135,7 @@
                             }
 
                             item = $('<div class="legendSingleContainer"></div>');
+                            if (translateMetricLegend && flipFlag !== true) item.data('s4cMetricName', label);
 
                             if (('<?= sanitizeJsonRelaxed2($_REQUEST['infoJson']) ?>' !== 'null') && ('<?= sanitizeJsonRelaxed2($_REQUEST['infoJson']) ?>' !== '')) {
                                 id = label.replace(/\s/g, '_');
@@ -1792,7 +2143,7 @@
 
                                 if ((singleInfo !== '') && ((metricNameFromDriver === "undefined") || (metricNameFromDriver === undefined) || (metricNameFromDriver === "null") || (metricNameFromDriver === null))) {
                                     infoIcon = $('<i class="fa fa-info-circle handPointer" data-axis="x" data-label="' + label + '" style="font-size: 12px; color: black; margin-left: 3px"></i>'); //data-axis="y" data-label="' + $(this).html() + '" vanno rimessi?
-                                    infoIcon.css("color", styleParameters.legendFontColor);
+                                    infoIcon.css("color", legendFontColor);
                                     infoContainer = $('<div class="legendInfoContainer"></div>');
                                     infoContainer.append(infoIcon);
                                     item.append(colorContainer);
@@ -1808,10 +2159,10 @@
                                 item.append(labelContainer);
                             }
 
-                            item.css("color", styleParameters.legendFontColor);
-                            item.find('a').css("color", styleParameters.legendFontColor);
+                            item.css("color", legendFontColor);
+                            item.find('a').css("color", legendFontColor);
                             item.find('a.thrLegendElement').css("color", "black");
-                            item.find('i.fa-info-circle').css("color", styleParameters.legendFontColor);
+                            item.find('i.fa-info-circle').css("color", legendFontColor);
 
                             if (i < series.secondAxis.labels.length - 1) {
                                 item.css("margin-right", "10px");
@@ -1888,6 +2239,7 @@
                         }
 
                         item = $('<div class="legendSingleContainer"></div>');
+                        if (translateMetricLegend && flipFlag === true && label === series.secondAxis.labels[i]) item.data('s4cMetricName', label);
 
                         if (('<?= sanitizeJsonRelaxed2($_REQUEST['infoJson']) ?>' !== 'null') && ('<?= sanitizeJsonRelaxed2($_REQUEST['infoJson']) ?>' !== '')) {
                             id = label.replace(/\s/g, '_');
@@ -1895,7 +2247,7 @@
 
                             if ((singleInfo !== '') && ((metricNameFromDriver === "undefined") || (metricNameFromDriver === undefined) || (metricNameFromDriver === "null") || (metricNameFromDriver === null))) {
                                 infoIcon = $('<i class="fa fa-info-circle handPointer" data-axis="y" data-label="' + label + '" style="font-size: 12px; margin-left: 3px"></i>');
-                                infoIcon.css("color", styleParameters.legendFontColor);
+                                infoIcon.css("color", legendFontColor);
                                 infoContainer = $('<div class="legendInfoContainer"></div>');
                                 infoContainer.append(infoIcon);
                                 item.append(colorContainer);
@@ -1911,10 +2263,10 @@
                             item.append(labelContainer);
                         }
 
-                        item.css("color", styleParameters.legendFontColor);
-                        item.find('a').css("color", styleParameters.legendFontColor);
+                        item.css("color", legendFontColor);
+                        item.find('a').css("color", legendFontColor);
                         item.find('a.thrLegendElement').css("color", "black");
-                        item.find('i.fa-info-circl').css("color", styleParameters.legendFontColor);
+                        item.find('i.fa-info-circl').css("color", legendFontColor);
 
                         if (i < series.secondAxis.labels.length - 1) {
                             item.css("margin-right", "10px");
@@ -1927,7 +2279,9 @@
 
                             let legendSameItemFlag = false;
                             for (let n = 0; n < $('#<?= $_REQUEST['name_w'] ?>_legendContainer1').children().length; n++) {
-                                if ($('#<?= $_REQUEST['name_w'] ?>_legendContainer1').children()[n].textContent == item[0].textContent) {
+                                var existing = $('#<?= $_REQUEST['name_w'] ?>_legendContainer1').children()[n];
+                                var existingText = translateMetricLegend ? ($(existing).data('s4cLegendSource') ?? existing.textContent) : existing.textContent;
+                                if (existingText == item[0].textContent) {
                                     legendSameItemFlag = true;
                                 }
                             }
@@ -2002,6 +2356,7 @@
                         }
 
                         item = $('<div class="legendSingleContainer"></div>');
+                        if (translateMetricLegend && flipFlag !== true && label === series.firstAxis.labels[i]) item.data('s4cMetricName', label);
 
                         if (('<?= sanitizeJsonRelaxed2($_REQUEST['infoJson']) ?>' !== 'null') && ('<?= sanitizeJsonRelaxed2($_REQUEST['infoJson']) ?>' !== '')) {
                             id = label.replace(/\s/g, '_');
@@ -2009,7 +2364,7 @@
 
                             if ((singleInfo !== '') && ((metricNameFromDriver === "undefined") || (metricNameFromDriver === undefined) || (metricNameFromDriver === "null") || (metricNameFromDriver === null))) {
                                 infoIcon = $('<i class="fa fa-info-circle handPointer" data-axis="x" data-label="' + label + '" style="font-size: 12px; color: black; margin-left: 3px"></i>'); //data-axis="y" data-label="' + $(this).html() + '" vanno rimessi?
-                                infoIcon.css("color", styleParameters.legendFontColor);
+                                infoIcon.css("color", legendFontColor);
                                 infoContainer = $('<div class="legendInfoContainer"></div>');
                                 infoContainer.append(infoIcon);
                                 item.append(colorContainer);
@@ -2025,10 +2380,10 @@
                             item.append(labelContainer);
                         }
 
-                        item.css("color", styleParameters.legendFontColor);
-                        item.find('a').css("color", styleParameters.legendFontColor);
+                        item.css("color", legendFontColor);
+                        item.find('a').css("color", legendFontColor);
                         item.find('a.thrLegendElement').css("color", "black");
-                        item.find('i.fa-info-circle').css("color", styleParameters.legendFontColor);
+                        item.find('i.fa-info-circle').css("color", legendFontColor);
 
                         if (i < series.secondAxis.labels.length - 1) {
                             item.css("margin-right", "10px");
@@ -2038,7 +2393,9 @@
 
                         let legendSameItemFlag = false;
                         for (let n = 0; n < $('#<?= $_REQUEST['name_w'] ?>_legendContainer2').children().length; n++) {
-                            if ($('#<?= $_REQUEST['name_w'] ?>_legendContainer2').children()[n].textContent == item[0].textContent) {
+                            var existing = $('#<?= $_REQUEST['name_w'] ?>_legendContainer2').children()[n];
+                            var existingText = translateMetricLegend ? ($(existing).data('s4cLegendSource') ?? existing.textContent) : existing.textContent;
+                            if (existingText == item[0].textContent) {
                                 legendSameItemFlag = true;
                             }
                         }
@@ -2065,6 +2422,23 @@
                 $('#<?= $_REQUEST['name_w'] ?>_legendContainer1').hide();
                 $('#<?= $_REQUEST['name_w'] ?>_legendContainer2').hide();
             }   */
+            if (translateMetricLegend) {
+                var rows = rowParameters;
+                var items = $('#' + widgetName + '_legendContainer1, #' + widgetName + '_legendContainer2').children().toArray();
+                function updateMetricLegend() {
+                    if (rows !== rowParameters) return;
+                    items.forEach(function (node) {
+                        if (!node.isConnected) return;
+                        var item = $(node), name = item.data('s4cMetricName');
+                        if (typeof name !== 'string') return;
+                        var container = item.find('.legendLabelContainer'), label = container.find('a.dropdown-toggle > span');
+                        if (item.data('s4cLegendSource') === undefined) item.data('s4cLegendSource', node.textContent);
+                        (label.length ? label : container).text(metricText.label(rows, name, true));
+                    });
+                }
+                updateMetricLegend();
+                metricText.load(rows, updateMetricLegend);
+            }
         }
 
         function buildSeriesFromAggregationData()
@@ -2132,7 +2506,7 @@
             var bodyHeight = parseInt($("#" + widgetName + "_div").prop("offsetHeight") - widgetHeaderHeight);
             $("#" + widgetName + "_loading").css("height", bodyHeight + "px");
             $("#" + widgetName + "_content").css("height", bodyHeight + "px");
-            $('#<?= $_REQUEST['name_w'] ?>_chartContainer').highcharts().reflow();
+            SnapChart.resize('#<?= $_REQUEST['name_w'] ?>_chartContainer'); // patches-echarts: was .highcharts().reflow()
 	}
         //Fine definizioni di funzione
 
@@ -2407,7 +2781,7 @@
                         //    <?= str_replace('.', '_', str_replace('-', '_', $_REQUEST['name_w'])) ?>(firstLoad, metricNameFromDriver, widgetTitleFromDriver, widgetHeaderColorFromDriver, widgetHeaderFontColorFromDriver, fromGisExternalContent, fromGisExternalContentServiceUri, fromGisExternalContentField, fromGisExternalContentRange, fromGisMarker, fromGisMapRef, fromGisFakeId);
 
                         var newValue = msgObj.newValue;
-                        var point = $('#<?= str_replace('.', '_', str_replace('-', '_', $_REQUEST['name_w'])) ?>_chartContainer').highcharts().series[0].points[0];
+                        // patches-echarts: removed unused "var point = $(...).highcharts().series[0].points[0];"
                         //    point.update(newValue);
 
                         rowParameters = newValue;
@@ -2502,29 +2876,21 @@
                 $('#<?= $_REQUEST['name_w'] ?>_datetimepicker').val='';
             }
 
-            $('#<?= $_REQUEST['name_w'] ?>_datetimepicker').datetimepicker().on('dp.show',function(){
-                $('.media').css({'overflow':'visible', 'z-index':'1000000'});
-            }).on('dp.hide',function(){
-                $('.media').css({'overflow':'hidden'});
-            })
-
-            $('#<?= $_REQUEST['name_w'] ?>_datetimepicker').datetimepicker().on('dp.change', function (e) {  
-                var date = $('#<?= $_REQUEST['name_w'] ?>_datetimepicker').data("DateTimePicker").date();
+            seriesCalendar.on('dp.change', function (event) {
+                // Reopening the picker can reparse its input without the hidden seconds.
+                if (event.date && event.oldDate && event.date.isSame(event.oldDate, 'minute')) {
+                    return;
+                }
+                var date = event.date || null;
                 dateChoice = date;
                 timeNavCount = 0;
-					var timeRange = dateChoice;
-                    var param_date  = date;
-                    var fromDate = '';
-                    //populateWidget(true, timeRange, null, 0);
-					var timeRange = dateChoice;
-                    set_time(date);
-                    //
-					populateWidget(date);
-                    //execute_<?= $_REQUEST['name_w'] ?>(fromDate);
-                    //loadHyperCube();
-                    //drawDiagram(true, xAxisFormat, yAxisType);
+                if (date) {
+                    setupLoadingPanel(widgetName, widgetContentColor, true);
+                }
+                set_time(date);
+                populateWidget(date);
             });
-            $('#<?= $_REQUEST['name_w'] ?>_datetimepicker').data("DateTimePicker").clear()
+            seriesCalendar.data('DateTimePicker').clear();
 
                 if (<?= $_REQUEST['name_w'] ?>_loaded==false){
 
@@ -2565,21 +2931,23 @@
         <?php include '../widgets/widgetHeader.php'; ?>
         <?php include '../widgets/widgetCtxMenu.php'; ?>
         
-        <div id="<?= $_REQUEST['name_w'] ?>_loading" class="loadingDiv">
-            <div class="loadingTextDiv">
-                <p>Loading data, please wait</p>
+        <div style="position: relative;">
+            <div id="<?= $_REQUEST['name_w'] ?>_loading" class="loadingDiv series-loading-overlay" style="position: absolute; top: 0; left: 0; z-index: 1;">
+                <div class="loadingTextDiv">
+                    <p>Loading data, please wait</p>
+                </div>
+                <div class ="loadingIconDiv">
+                    <i class='fa fa-spinner fa-spin'></i>
+                </div>
             </div>
-            <div class ="loadingIconDiv">
-                <i class='fa fa-spinner fa-spin'></i>
+
+            <div id="<?= $_REQUEST['name_w'] ?>_content" class="content pie-chart-content">
+                <?php include '../widgets/commonModules/widgetDimControls.php'; ?>
+                <p id="<?= $_REQUEST['name_w'] ?>_noDataAlert" style='text-align: center; font-size: 18px; display:none'>Nessun dato disponibile</p>
+                <div id="<?= $_REQUEST['name_w'] ?>_chartContainer" class="chartContainerPie"></div>
+                <div id="<?= $_REQUEST['name_w'] ?>_legendContainer1" class="legendContainer1"></div>
+                <div id="<?= $_REQUEST['name_w'] ?>_legendContainer2" class="legendContainer2"></div>
             </div>
-        </div>
-        
-        <div id="<?= $_REQUEST['name_w'] ?>_content" class="content">
-            <?php include '../widgets/commonModules/widgetDimControls.php'; ?>
-            <p id="<?= $_REQUEST['name_w'] ?>_noDataAlert" style='text-align: center; font-size: 18px; display:none'>Nessun dato disponibile</p>
-            <div id="<?= $_REQUEST['name_w'] ?>_chartContainer" class="chartContainerPie"></div>
-            <div id="<?= $_REQUEST['name_w'] ?>_legendContainer1" class="legendContainer1"></div>
-            <div id="<?= $_REQUEST['name_w'] ?>_legendContainer2" class="legendContainer2"></div>
         </div>
 		<!-- -->
 		<div style="position: relative;">
@@ -2592,7 +2960,7 @@
 
                         </div>
                                 <div class ="form-group" style="float: left;width:30%; ">  
-                                <div class ='input-group date' id='<?= $_REQUEST['name_w'] ?>_datetimepicker'>  
+                                <div class ='input-group date series-calendar' id='<?= $_REQUEST['name_w'] ?>_datetimepicker'>
                                   <input type ='text' class="form-control" /> 
                                   <span class ="input-group-addon">  
                                     <span class ="glyphicon glyphicon-calendar"></span>  

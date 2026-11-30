@@ -80,6 +80,23 @@
         $highchartsUrl = "https://code.highcharts.com/9.1.2";
         // $highchartsUrl = "../js/highcharts-9/code";
     }
+
+    // --- Highcharts -> ECharts migration (patches-echarts) ---
+    // highchartsEnabled: licence switch, set in conf/*.ini (or env DBB_HIGHCHARTSENABLED).
+    // Not set = true, so existing installations keep working unchanged.
+    $highchartsEnabled = isset($highchartsEnabled) ? filter_var($highchartsEnabled, FILTER_VALIDATE_BOOLEAN) : true;
+    // chartLibraryDefault: library for widgets with no saved choice. Applied at render time, never saved.
+    // Not set or invalid = highcharts when it is enabled (no visual change), echarts otherwise.
+    if (!isset($chartLibraryDefault) || !in_array($chartLibraryDefault, array('echarts', 'highcharts'), true)) {
+        $chartLibraryDefault = $highchartsEnabled ? 'highcharts' : 'echarts';
+    }
+    // Highcharts disabled: the pages keep their <script> tags but get empty local stubs, so no Highcharts code is loaded.
+    if (!$highchartsEnabled) {
+        $highchartsUrl = "../js/chartlib/highcharts-disabled";
+    }
+    // Widget types that have an ECharts version. The "Chart library" choice in More options is shown only for these.
+    $chartLibraryEChartsWidgets = array('widgetPieChart', 'widgetBarSeries', 'widgetRadarSeries', 'widgetLineSeries', 'widgetSpeedometer', 'widgetGaugeChart', 'widgetTimeTrend', 'widgetTimeTrendCompare', 'widgetCurvedLineSeries');  // Phase 1: PieChart pilot; Phase 2: BarSeries, RadarSeries, LineSeries, Speedometer, GaugeChart; Phase 3: TimeTrend, TimeTrendCompare; Phase 4: CurvedLineSeries
+    // --- end patches-echarts ---
     require_once 'common.php';
 
     if(isset($storeSessionOnDB) && $storeSessionOnDB=='yes') {

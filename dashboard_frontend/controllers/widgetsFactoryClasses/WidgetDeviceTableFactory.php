@@ -10,9 +10,20 @@ class WidgetDeviceTableFactory extends aGenericWidgetFactory
         $myQueryType = null;
         $defaultColors1 = ["#ffdb4d", "#ff9900", "#ff6666", "#00e6e6", "#33ccff", "#33cc33", "#009900"];
         $styleParameters = json_decode($this->startParams->styleParameters);
+        if (!is_object($styleParameters)) { // patches-devicetable: default styleParameters can be null; PHP 8 fatal on property assign
+            $styleParameters = new stdClass();
+        }
         $styleParameters->barsColors = [];
         $rowParameters = [];
         $listSu = null;
+        // patches-devicetable: query this platform's ServiceMap through the dashboard proxy (adds the user's token for
+        // private devices), without the hard-coded Florence selection. Falls back to the original URL if not configured.
+        global $superServiceMapProxy, $kbUrlSuperServiceMap;
+        if (!empty($kbUrlSuperServiceMap)) {
+            $iotSearchBase = (isset($superServiceMapProxy) ? $superServiceMapProxy : "") . rtrim($kbUrlSuperServiceMap, "/") . "/iot-search/?";
+        } else {
+            $iotSearchBase = "https://www.snap4city.org/superservicemap/api/v1/iot-search/?selection=43.77;11.2&maxDists=2000.2&";
+        }
 
         //$rowParameters =  json_decode({"ordering":"dateObserved","query":"https://www.snap4city.org/superservicemap/api/v1/iot-search/?selection=43.843588;11.138763427&maxDists=300&format=json&model=AlertMilestone&valueFilters=Severity:Red;status:init","actions":["pin"],"columnsToShow":["id","dateObserved"]});
         $this->startParams->id_metric = "AggregationSeries";
@@ -96,7 +107,7 @@ class WidgetDeviceTableFactory extends aGenericWidgetFactory
                     "serviceUri" => $myServiceUri];*/
                     $newQueryObj = [
                         "ordering" => "dateObserved",
-                        "query" =>"https://www.snap4city.org/superservicemap/api/v1/iot-search/?selection=43.77;11.2&maxDists=2000.2&serviceUri=".$listSu."&format=json",
+                        "query" => $iotSearchBase."serviceUri=".$listSu."&format=json",
                         "actions"=>["pin"],
                         "columnsToShow"=>["id","dateObserved"]
                     ];
@@ -108,7 +119,7 @@ class WidgetDeviceTableFactory extends aGenericWidgetFactory
                     "serviceUri" => $myServiceUri];*/
                     $newQueryObj = [
                         "ordering" => "dateObserved",
-                        "query" =>"https://www.snap4city.org/superservicemap/api/v1/iot-search/?selection=43.77;11.2&maxDists=2000.2&serviceUri=".$listSu."&format=json",
+                        "query" => $iotSearchBase."serviceUri=".$listSu."&format=json",
                         "actions"=>["pin"],
                         "columnsToShow"=>["id","dateObserved"]
                     ];

@@ -65,6 +65,7 @@
 }
 </style>
 <!--
+<?php if (!isset($highchartsEnabled) || $highchartsEnabled) { ?>
 <script type="text/javascript">
     delete Highcharts;
 </script>
@@ -72,6 +73,9 @@
 <script src="../js/highcharts-9/highcharts.js"></script>
 <script src="../js/highcharts-9/highcharts-3d.js"></script>
 <script src="https://code.highcharts.com/modules/streamgraph.js"></script>
+<?php } else { ?>
+<script src="../js/chartlib/highcharts-disabled/highcharts.js"></script>
+<?php } ?>
 <script src ="https://cdnjs.cloudflare.com/ajax/libs/moment.js/2.15.1/moment.min.js"></script>  -->
 <!--- <script src ="https://cdnjs.cloudflare.com/ajax/libs/twitter-bootstrap/3.3.7/js/bootstrap.min.js"></script>  
     <script src ="https://cdnjs.cloudflare.com/ajax/libs/jquery/1.12.4/jquery.min.js"></script>--->

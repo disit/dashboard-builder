@@ -7,24 +7,51 @@
 
 /* HIGHCHARTS STYLES */
 
+:root {
+    --snap-chart-font-family: 'Condensed', sans-serif;
+    --snap-chart-font-size: 1.1rem;
+}
+
 text {
    	text-shadow: none!important;
-    font-family: 'Condensed', sans-serif!important;
+    font-family: var(--snap-chart-font-family)!important;
     font-weight: 600!important;
-    font-size: 1.1rem!important;
+    font-size: var(--snap-chart-font-size)!important;
 }
 
 tspan{
-	font-family: 'Condensed', sans-serif!important;
+	font-family: var(--snap-chart-font-family)!important;
 }
 
 
+:root {
+    --snap-chart-label-color: #fff;
+    --snap-chart-threshold-label-color: var(--snap-chart-label-color);
+}
+
+.snap-export-btn {
+    background-color: var(--menu-color, #fff);
+    border-radius: 2px;
+}
+
+div[id*='widgetTimeTrend'][id$='_chartContainer']:not([id*='widgetTimeTrendCompare']) .highcharts-plot-line-label {
+    fill: var(--snap-chart-threshold-label-color) !important;
+}
+
+div[id*='widgetSpeedometer'][id$='_chartContainer'] {
+    --snap-chart-gauge-axis-color: #000;
+}
+
 div[id*='widgetSpeedometer'] > div.highcharts-container > svg > .highcharts-radial-axis-labels > text{
-    fill: black!important;
+    fill: var(--snap-chart-gauge-axis-color, black)!important;
+}
+
+div[id*='widgetCurvedLineSeries'][id$='_chartContainer'] .highcharts-subtitle {
+    fill: var(--snap-chart-label-color) !important;
 }
 
 :is(.highcharts-axis-labels, .highcharts-legend-item, .highcharts-axis) > text {
-    fill: white!important;
+    fill: var(--snap-chart-label-color)!important;
 }
 
 
@@ -130,6 +157,15 @@ div.loadingDiv, div.noDataAlert, div.loadErrorAlert
     display: none;
     color: var(--text-color);
     background: transparent!important;
+}
+
+div.loadingDiv.series-loading-overlay {
+    background-color: var(--wdgt-bg-color) !important;
+}
+
+div.pie-chart-content {
+    background-color: var(--wdgt-bg-color) !important;
+    --snap-pie-label-color: var(--snap-chart-label-color);
 }
 
 div.loadErrorAlertText, div.noDataAlertText

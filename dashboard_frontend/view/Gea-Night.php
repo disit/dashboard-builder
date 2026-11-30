@@ -277,7 +277,7 @@ require_once __DIR__.'/../phpCompatibility.php';
 <!--     <link href="../css/dashboard.css?v=<?php echo time();?>" rel="stylesheet"> -->
 <!--     <link href="../css/widgetHeader.css?v=<?php echo time();?>" rel="stylesheet"> -->
 <!--     <link href="../css/dashboardView.css?v=<?php echo time();?>" rel="stylesheet"> -->
-    <link rel="stylesheet" href="../css/styles_gridster.css" type="text/css" />
+    <link rel="stylesheet" href="../css/styles_gridster.css?v=series-calendar-1" type="text/css" />
     <link href="../css/widgetCtxMenu.css?v=<?php echo time();?>" rel="stylesheet">
     <link href="../css/widgetDimControls.css?v=<?php echo time();?>" rel="stylesheet">
     <link href="../css/chat.css?v=<?php echo time();?>" rel="stylesheet">

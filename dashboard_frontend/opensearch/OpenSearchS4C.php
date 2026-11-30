@@ -436,7 +436,8 @@ class OpenSearchS4C
                 
             foreach($globalSqlFilter2 as $gsf){
 
-                if(count($gsf['selectedVals']) > 0){
+                // patches-wizard: selectedVals is missing for filters left on "All selected" (PHP 8: count(null) = TypeError)
+                if(!empty($gsf['selectedVals']) && is_array($gsf['selectedVals'])){
                     $should = [];
                     foreach($gsf['selectedVals'] as $sp){
                         if(!empty($sp)){

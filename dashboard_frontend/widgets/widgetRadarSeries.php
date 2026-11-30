@@ -30,6 +30,7 @@ var <?= $_REQUEST['name_w'] ?>_loaded = false;
         ?>  
         var hostFile = "<?= escapeForJS($_REQUEST['hostFile']) ?>";
         var widgetName = "<?= $_REQUEST['name_w'] ?>";
+        var metricText = createMetricLabelTranslator(widgetName, <?= json_encode((int)($_REQUEST['id_dashboard'] ?? 0)) ?>);
         var divContainer = $("#<?= $_REQUEST['name_w'] ?>_content");
         var widgetContentColor = "<?= escapeForJS($_REQUEST['color_w']) ?>";
         var widgetHeaderColor = "<?= escapeForJS($_REQUEST['frame_color_w']) ?>";
@@ -56,6 +57,10 @@ var <?= $_REQUEST['name_w'] ?>_loaded = false;
         var serviceUri = "";
         var webSocket, openWs, manageIncomingWsMsg, openWsConn, wsClosed = null;
         var code, connections = null;
+        // --- patches-echarts (Phase 2): chart library. Widget choice = styleParameters.chartLibrary, else the platform default.
+        var chartLibraryDefault = "<?= (isset($chartLibraryDefault) && $chartLibraryDefault === 'echarts') ? 'echarts' : 'highcharts' ?>";
+        var radarHoverAxis = -1;  // ECharts: index of the radar axis nearest to the mouse
+        // --- end patches-echarts ---
         
         if(((embedWidget === true)&&(embedWidgetPolicy === 'auto'))||((embedWidget === true)&&(embedWidgetPolicy === 'manual')&&(showTitle === "no"))||((embedWidget === false)&&(showTitle === "no")))
         {
@@ -89,6 +94,7 @@ var <?= $_REQUEST['name_w'] ?>_loaded = false;
                                             rowParameters = rows1;
                                             $('#<?= $_REQUEST['name_w'] ?>_datetimepicker').data("DateTimePicker").date(event.datetime); 
                                             var date = $('#<?= $_REQUEST['name_w'] ?>_datetimepicker').data("DateTimePicker").date();
+                                            populateWidget(event.datetime);  // U5: redraw now that the rows are back
                                         }
                                     });
                                     //////////////////////////////
@@ -98,14 +104,14 @@ var <?= $_REQUEST['name_w'] ?>_loaded = false;
                                                     if(sessionStorage.getItem("events") == null){
                                                             newId = "RadarSerieSelectTime";        
                                                             events.push("RadarSerieSelectTime1");
-                                                            times.push(dateChoice);
+                                                            times.push(typeof dateChoice !== 'undefined' ? dateChoice : event.datetime);
                                                             sessionStorage.setItem("events", JSON.stringify(events));
                                                             sessionStorage.setItem("times", JSON.stringify(times));
                                                             $('#BIMenuCnt').append('<div id="RadarSerieSelectTime1" class="row" data-selected="false"></div>');
                                                             $('#RadarSerieSelectTime1').append('<div class="col-md-12 orgMenuSubItemCnt">RadarSerieSelectTime1</div>' );
                                                     }
                                                             events = JSON.parse(sessionStorage.getItem("events"));
-                                                            times = JSON.parse(sessionStorage.getItem("times"));
+                                                            times = (JSON.parse(sessionStorage.getItem("times")) || []);
                                                             console.log(events.length);
                                                             var count_events = events.length;
                                                                 let j=1;
@@ -117,7 +123,7 @@ var <?= $_REQUEST['name_w'] ?>_loaded = false;
                                                                     newId = "RadarSerieSelectTime"+j;
                                                                     if(!events.includes(newId)){
                                                                     events.push(newId);
-                                                                    times.push(dateChoice);
+                                                                    times.push(typeof dateChoice !== 'undefined' ? dateChoice : event.datetime);
                                                                     $('#BIMenuCnt').append('<div id="'+newId+'" class="row" data-selected="false"></div>');
                                                                     $('#'+newId).append('<div class="col-md-12 orgMenuSubItemCnt">'+newId+'</div>' );
                                                                     sessionStorage.setItem("times", JSON.stringify(times));
@@ -126,7 +132,7 @@ var <?= $_REQUEST['name_w'] ?>_loaded = false;
                                                                 }
                                                             $('#'+newId).on( "click", function() {
                                                                 var events = JSON.parse(sessionStorage.getItem("events"));
-                                                                var times = JSON.parse(sessionStorage.getItem("times"));
+                                                                var times = (JSON.parse(sessionStorage.getItem("times")) || []);
                                                                 for(var e =0; e<events.length; e++){
 
                                                                 if(events[e].includes("RadarSerieSelectTime")){
@@ -233,11 +239,13 @@ var <?= $_REQUEST['name_w'] ?>_loaded = false;
             }
         })
 
-        $('#<?= $_REQUEST['name_w'] ?>_datetimepicker').datetimepicker({
+        var seriesCalendar = $('#<?= $_REQUEST['name_w'] ?>_datetimepicker');
+        seriesCalendar.datetimepicker({
             showTodayButton: true,
+            useCurrent: false,
             widgetPositioning:{
                 horizontal: 'auto',
-                vertical: 'bottom'
+                vertical: 'auto'
             }
         })
 
@@ -297,9 +305,9 @@ var <?= $_REQUEST['name_w'] ?>_loaded = false;
             legendWidth = $("#<?= $_REQUEST['name_w'] ?>_content").width();
             //    xAxisCategories = getXAxisCategories(series, widgetHeight);
 
-            if(firstLoad !== false)
+            showWidgetContent(widgetName);
+            if (firstLoad !== false)
             {
-                showWidgetContent(widgetName);
                 $('#<?= $_REQUEST['name_w'] ?>_noDataAlert').hide();
                 $("#<?= $_REQUEST['name_w'] ?>_chartContainer").show();
                 $("#<?= $_REQUEST['name_w'] ?>_table").show();
@@ -371,6 +379,10 @@ var <?= $_REQUEST['name_w'] ?>_loaded = false;
             $('#modalWidgetFieldsInfo').modal('show');
         }
         
+        function seriesDisplayName(series) {
+            return metricText.htmlLabel(rowParameters, series.name, Boolean(series.options && series.options.s4cMetricSeries));
+        }
+
         function labelsFormat()
         {
             var format, test = null;
@@ -386,7 +398,7 @@ var <?= $_REQUEST['name_w'] ?>_loaded = false;
                     break;
                     
                 case "full":
-                    format = getMetricDisplayLabel(rowParameters, this.series.name) + ': ' + this.y;
+                    format = seriesDisplayName(this.series) + ': ' + this.y;
                     break;
                     
                 default:
@@ -424,6 +436,7 @@ var <?= $_REQUEST['name_w'] ?>_loaded = false;
                         {
                             singleObject = {
                                 name: seriesName,
+                                s4cMetricSeries: flipFlag === true && seriesName === series.secondAxis.labels[i],
                                 data: seriesValues,
                                 color: styleParameters.barsColors[i],
                                 dataLabels: {
@@ -457,6 +470,7 @@ var <?= $_REQUEST['name_w'] ?>_loaded = false;
                         {
                             singleObject = {
                                 name: seriesName,
+                                s4cMetricSeries: flipFlag === true && seriesName === series.secondAxis.labels[i],
                                 data: seriesValues,
                                 dataLabels: {
                                     useHTML: false,
@@ -765,7 +779,7 @@ var <?= $_REQUEST['name_w'] ?>_loaded = false;
         function resizeWidget()
 	{
             setWidgetLayout(hostFile, widgetName, widgetContentColor, widgetHeaderColor, widgetHeaderFontColor, showHeader, headerHeight, hasTimer);
-            $('#<?= $_REQUEST['name_w'] ?>_chartContainer').highcharts().reflow();
+            SnapChart.resize('#<?= $_REQUEST['name_w'] ?>_chartContainer'); // patches-echarts: was .highcharts().reflow()
 	}
 
         function filterArray(test_array) {
@@ -827,176 +841,88 @@ var <?= $_REQUEST['name_w'] ?>_loaded = false;
             return resultString;
         }
 
-	    function drawDiagram(timeDomain) {
+        // --- patches-echarts (Phase 2): Highcharts or ECharts, chosen per widget ---
+        // Point click, shared by both libraries (was plotOptions.series.point.events.click).
+        function onRadarPointClick(category, seriesName, y) {
+									if (styleParameters.enableCKEditor && styleParameters.enableCKEditor == "ckeditor" && code != null && code != "null") {
+										//console.log(this);
+										//
+										//
+										/*var data_execute =[];
+										data_execute['value'] = y;
+										data_execute['metricname']=seriesName;
+										data_execute['metricType']=category;
+										data_execute['date']=seriesDataArray[0].measuredTime;   */
 
-            if(timeDomain)
-            {
-                xAxisType = 'datetime';
-                xAxisCategories = null;
-            }
-            else
-            {
-                xAxisType = null;
-            }
+										selectedData = {};
+                                        selectedData.event = "click";
+                                        selectedData.value = {};
+                                        selectedData.value.metricType = category;
+                                        selectedData.value.metricName = seriesName;
+                                        if (connections != null) {
+                                            selectedData.connections = connections;
+                                        }
+                                        selectedDataJson = JSON.stringify(selectedData);
+                                        try {
+                                            execute_<?= $_REQUEST['name_w'] ?>(selectedDataJson);
+                                            let j=1;
+                                            if(sessionStorage.getItem("events") == null){
 
-            // GP - Different scale yaxis
-            let yaxisOpts = "[";
-            let yaxisOptsJson = null;
-            let yaxisMin = [];
-            let yaxisMax = [];
-            let orderedSeriesForMinMax = [];
+                                                var events = [];
+                                                events.push("RadarClick1");
+                                                sessionStorage.setItem("events", JSON.stringify(events));
+                                            }
+                                            else{
+                                                var events = JSON.parse(sessionStorage.getItem("events"));
+                                                for(var e in events){
+                                                    if(events[e].slice(0,10) == "RadarClick")
+                                                        j = j+1;
+                                                }
+                                                events.push("RadarClick" + j);
+                                                sessionStorage.setItem("events", JSON.stringify(events));
+                                            }
 
-            for( let m = 0; m < chartSeriesObject[0].data.length; m++) {
+                                            let newId = "RadarClick"+j;
+                                            $('#BIMenuCnt').append('<div id="'+newId+'" class="row" data-selected="false"></div>');
+                                            $('#'+newId).append('<div class="col-md-12 orgMenuSubItemCnt">'+newId+'</div>' );
+                                            $('#'+newId).on( "click", function() {
+                                                var widgets = JSON.parse(sessionStorage.getItem("widgets"));
+                                                var index = JSON.parse(sessionStorage.getItem("events")).indexOf(newId);
+                                                for(var w in widgets){
+                                                    if(widgets[w] != null){
+                                                        $('body').trigger({
+                                                            type: "reloadPreviousContent_"+widgets[w],
+                                                            index: index
+                                                        });
+                                                    }
+                                                }
+                                            });
+                                            $( '#'+newId ).mouseover(function() {
+                                                $('#'+newId).css('cursor', 'pointer');
+                                            });
+                                        } catch(e) {
+                                            console.log("Error in JS function from click on " + widgetName);
+                                        }
+									}
+									//alert ('Category: '+ category +', value: '+ y);
+        }
 
-                orderedSeriesForMinMax[m] = [];
+        // Tooltip point formatter, shared by Highcharts and ECharts (unchanged code).
+        function radarHighchartsPointFormatter() {
+            return radarPointFormatter.call(this, function (point, fieldName) {
+                return metricText.htmlLabel(rowParameters, fieldName, flipFlag !== true) +
+                    '</b> @ <b>' + seriesDisplayName(point.series);
+            });
+        }
 
-                for (let n = 0; n < chartSeriesObject.length; n++) {
-
-                    orderedSeriesForMinMax[m].push(chartSeriesObject[n].data[m]);
-
-                }
-
-                if (filterArray(orderedSeriesForMinMax[m]).length > 0) {
-                    let currentMinVal = Math.min.apply(null, filterArray(orderedSeriesForMinMax[m]));
-                    //    let currentMaxVal = Math.max(chartSeriesObject[n].data);
-                    let currentMaxVal = Math.max.apply(null, filterArray(orderedSeriesForMinMax[m]));
-                    // increase yaxis range of 20% with respect to max and min series values
-                    yaxisMin[m] = Math.min(0, currentMinVal - currentMinVal * 0.2);
-                    yaxisMax[m] = currentMaxVal + currentMaxVal * 0.2;
-                    if (isNaN(yaxisMin[m])) {
-                        yaxisMin[m] = 0;
-                    }
-                    if (isNaN(yaxisMax[m])) {
-                        yaxisMax[m] = 0;
-                    }
-                } else {
-                    yaxisMin[m] = 0;
-                    yaxisMax[m] = 10;
-                }
-
-                if (m == chartSeriesObject[0].data.length - 1) {
-                    yaxisOpts = yaxisOpts + '{"gridLineInterpolation": "polygon", "lineWidth": 0, "gridZIndex": 0, "gridLineColor": "' + styleParameters.gridLinesColor + '", "gridLineWidth": ' + styleParameters.gridLinesWidth + ', "title": {"text": null}, "labels": {"overflow": "justify", "style": {"fontFamily": "Montserrat", "fontSize": "' + styleParameters.colsLabelsFontSize + 'px", "fontWeight": "bold", "color": "' + styleParameters.colsLabelsFontColor + '", "text-shadow": "1px 1px 1px rgba(0,0,0,0.25)"}}, "min": ' + yaxisMin[m] + ', "max": ' + yaxisMax[m] + '}]';
-                } else {
-                    yaxisOpts = yaxisOpts + '{"gridLineInterpolation": "polygon", "lineWidth": 0, "gridZIndex": 0, "gridLineColor": "' + styleParameters.gridLinesColor + '", "gridLineWidth": ' + styleParameters.gridLinesWidth + ', "title": {"text": null}, "labels": {"overflow": "justify", "style": {"fontFamily": "Montserrat", "fontSize": "' + styleParameters.colsLabelsFontSize + 'px", "fontWeight": "bold", "color": "' + styleParameters.colsLabelsFontColor + '", "text-shadow": "1px 1px 1px rgba(0,0,0,0.25)"}}, "min": ' + yaxisMin[m] + ', "max": ' + yaxisMax[m] + '}, '
-                }
-
-            }
-
-            yaxisOptsJson = JSON.parse(yaxisOpts);
-
-            Highcharts.chart('<?= $_REQUEST['name_w'] ?>_chartContainer', {
-                chart: {
-                    type: 'line',
-                    polar: true,
-                    backgroundColor: 'transparent',
-                    parallelCoordinates: true,
-                    parallelAxes: {
-                        labels: {
-                            style: {
-                                color: '#999999'
-                            }
-                        },
-                        gridLineWidth: 1,
-                        lineWidth: 2,
-                        showFirstLabel: false,
-                        showLastLabel: true
-                    },
-                    //Funzione di applicazione delle soglie
-                    events: {
-                        load: onDraw
-                    }
-                },
-                //Per disabilitare il menu in alto a destra
-                exporting:
+        var radarPointFormatter = function(displayNames)
                     {
-                        enabled: false
-                    },
-                //Non cancellare sennò ci mette il titolo di default
-                title: {
-                    text: ''
-                },
-                //Non cancellare sennò ci mette il sottotitolo di default
-                subtitle: {
-                    text: ''
-                },
-                //Vertici del poligono
-                xAxis: {
-                    categories: xAxisCategories,
-                    tickmarkPlacement: 'on',
-                    lineWidth: 0,
-                    gridLineColor: styleParameters.gridLinesColor,
-                    gridLineWidth: styleParameters.gridLinesWidth,
-                    title: {//Non mostriamolo, è brutto a vedersi
-                        align: 'high',
-                        offset: 0,
-                        text: null,
-                        rotation: 0,
-                        y: 5,
-                        style: {
-                            fontFamily: 'Montserrat',
-                            fontSize: styleParameters.rowsLabelsFontSize + "px",
-                            fontWeight: 'bold',
-                            fontStyle: 'italic',
-                            color: styleParameters.rowsLabelsFontColor,
-                            "text-shadow": "1px 1px 1px rgba(0,0,0,0.25)"
+                        if (typeof displayNames !== 'function') {
+                            displayNames = function (point, fieldName) {
+                                return getMetricDisplayLabel(rowParameters, fieldName) +
+                                    '</b> @ <b>' + getMetricDisplayLabel(rowParameters, point.series.name);
+                            };
                         }
-                    },
-                    labels: {
-                        enabled: true,
-                        useHTML: false,
-                        // Categories stay technical keys (used by clicks and thresholds): translate only the shown text
-                        formatter: function () {
-                            return getMetricDisplayLabel(rowParameters, this.value);
-                        },
-                        style: {
-                            fontFamily: 'Montserrat',
-                            fontSize: styleParameters.rowsLabelsFontSize + "px",
-                            fontWeight: 'bold',
-                            color: styleParameters.rowsLabelsFontColor,
-                            "text-shadow": "1px 1px 1px rgba(0,0,0,0.25)"
-                        }
-                    }
-                },
-                yAxis: yaxisOptsJson,
-             //   yAxis: {
-                //    gridLineInterpolation: 'polygon',
-                //    lineWidth: 0,
-                //    gridZIndex: 0,
-                //    gridLineColor: styleParameters.gridLinesColor,
-                //    gridLineWidth: styleParameters.gridLinesWidth,
-                //    title: {
-                //        text: null
-                //    },
-                //    labels: {
-                //        overflow: 'justify',
-                //        style: {
-                //            fontFamily: 'Montserrat',
-                //            fontSize: styleParameters.colsLabelsFontSize + "px",
-                //            fontWeight: 'bold',
-                //            color: styleParameters.colsLabelsFontColor,
-                 //           "text-shadow": "1px 1px 1px rgba(0,0,0,0.25)"
-                //        }
-                 //   }
-              //  },
-                tooltip: {
-                    style: {
-                        fontFamily: 'Montserrat',
-                        fontSize: 12 + "px",
-                        color: 'black',
-                        "text-shadow": "1px 1px 1px rgba(0,0,0,0.15)",
-                        "z-index": 5
-                    },
-                    useHTML: false,
-                    backgroundColor: {
-                        linearGradient: [0, 0, 0, 60],
-                        stops: [
-                            [0, '#FFFFFF'],
-                            [1, '#E0E0E0']
-                        ]
-                    },
-                    headerFormat: null,
-                    pointFormatter: function()
-                    {
                         var field = this.series.name;
                         var thresholdObject, desc, min, max, color, fieldName, index, message = null;
                         var rangeOnThisField = false;
@@ -1091,7 +1017,7 @@ var <?= $_REQUEST['name_w'] ?>_loaded = false;
                                             {
                                                 if((desc !== null)&&(desc !== ''))
                                                 {
-                                                    return '<span style="color:' + this.color + '">\u25CF</span> ' + ' <b>' + getMetricDisplayLabel(rowParameters, fieldName) + '</b> @ <b>' + getMetricDisplayLabel(rowParameters, this.series.name) + '</b><br/>' +
+                                                    return '<span style="color:' + this.color + '">\u25CF</span> ' + ' <b>' + displayNames(this, fieldName) + '</b><br/>' +
                                                         '<span style="color:' + this.color + '">\u25CF</span> ' + 'Value: <b>' + this.y + '</b><br/>' +
                                                         '<span style="color:' + this.color + '">\u25CF</span> ' + 'Range: < <b>' + max + '</b><br/>' +
                                                         '<span style="color:' + this.color + '">\u25CF</span> ' + 'Classification: <b>' + desc + '</b>' +
@@ -1100,7 +1026,7 @@ var <?= $_REQUEST['name_w'] ?>_loaded = false;
                                                 }
                                                 else
                                                 {
-                                                    return '<span style="color:' + this.color + '">\u25CF</span> ' + ' <b>' + getMetricDisplayLabel(rowParameters, fieldName) + '</b> @ <b>' + getMetricDisplayLabel(rowParameters, this.series.name) + '</b><br/>' +
+                                                    return '<span style="color:' + this.color + '">\u25CF</span> ' + ' <b>' + displayNames(this, fieldName) + '</b><br/>' +
                                                         '<span style="color:' + this.color + '">\u25CF</span> ' + 'Value: <b>' + this.y + '</b><br/>' +
                                                         '<span style="color:' + this.color + '">\u25CF</span> ' + 'Range: < <b>' + max + '</b><br/>' +
                                                         '<span style="color:' + this.color + '">\u25CF</span> ' + 'Value Unit: <b>' + valueUnitInPopup + '</b><br/>' +
@@ -1115,7 +1041,7 @@ var <?= $_REQUEST['name_w'] ?>_loaded = false;
                                             {
                                                 if((desc !== null)&&(desc !== ''))
                                                 {
-                                                    return '<span style="color:' + this.color + '">\u25CF</span> ' + ' <b>' + getMetricDisplayLabel(rowParameters, fieldName) + '</b> @ <b>' + getMetricDisplayLabel(rowParameters, this.series.name) + '</b><br/>' +
+                                                    return '<span style="color:' + this.color + '">\u25CF</span> ' + ' <b>' + displayNames(this, fieldName) + '</b><br/>' +
                                                         '<span style="color:' + this.color + '">\u25CF</span> ' + 'Value: <b>' + this.y + '</b><br/>' +
                                                         '<span style="color:' + this.color + '">\u25CF</span> ' + 'Range: between <b>' + min + '</b> and <b>' + max + '</b><br/>' +
                                                         '<span style="color:' + this.color + '">\u25CF</span> ' + 'Classification: <b>' + desc + '</b>' +
@@ -1124,7 +1050,7 @@ var <?= $_REQUEST['name_w'] ?>_loaded = false;
                                                 }
                                                 else
                                                 {
-                                                    return '<span style="color:' + this.color + '">\u25CF</span> ' + ' <b>' + getMetricDisplayLabel(rowParameters, fieldName) + '</b> @ <b>' + getMetricDisplayLabel(rowParameters, this.series.name) + '</b><br/>' +
+                                                    return '<span style="color:' + this.color + '">\u25CF</span> ' + ' <b>' + displayNames(this, fieldName) + '</b><br/>' +
                                                         '<span style="color:' + this.color + '">\u25CF</span> ' + 'Value: <b>' + this.y + '</b><br/>' +
                                                         '<span style="color:' + this.color + '">\u25CF</span> ' + 'Range: between <b>' + min + '</b> and <b>' + max + '</b><br/>' +
                                                         '<span style="color:' + this.color + '">\u25CF</span> ' + 'Value Unit: <b>' + valueUnitInPopup + '</b><br/>' +
@@ -1133,7 +1059,7 @@ var <?= $_REQUEST['name_w'] ?>_loaded = false;
                                             }
                                             else if((i === (elementUpperBounds.length - 1))&&(parseFloat(this.y) >= max))
                                             {
-                                                return '<span style="color:' + this.color + '">\u25CF</span> ' + ' <b>' + getMetricDisplayLabel(rowParameters, fieldName) + '</b> @ <b>' + getMetricDisplayLabel(rowParameters, this.series.name) + '</b><br/>' +
+                                                return '<span style="color:' + this.color + '">\u25CF</span> ' + ' <b>' + displayNames(this, fieldName) + '</b><br/>' +
                                                     '<span style="color:' + this.color + '">\u25CF</span> ' + 'Value: <b>' + this.y + '</b><br/>' +
                                                     '<span style="color:' + this.color + '">\u25CF</span> ' + 'Value higher than the greatest upper bound<br/>' +
                                                     '<span style="color:' + this.color + '">\u25CF</span> ' + 'Value Unit: <b>' + valueUnitInPopup + '</b><br/>' +
@@ -1145,7 +1071,7 @@ var <?= $_REQUEST['name_w'] ?>_loaded = false;
                                 else
                                 {
                                     //Non sono stati definiti range
-                                    return '<span style="color:' + this.color + '">\u25CF</span> ' + ' <b>' + getMetricDisplayLabel(rowParameters, fieldName) + '</b> @ <b>' + getMetricDisplayLabel(rowParameters, this.series.name) + '</b><br/>' +
+                                    return '<span style="color:' + this.color + '">\u25CF</span> ' + ' <b>' + displayNames(this, fieldName) + '</b><br/>' +
                                         '<span style="color:' + this.color + '">\u25CF</span> ' + 'Value: <b>' + this.y + '</b><br/>' +
                                         '<span style="color:' + this.color + '">\u25CF</span> No thresholds defined<br/>' +
                                         '<span style="color:' + this.color + '">\u25CF</span> ' + 'Value Unit: <b>' + valueUnitInPopup + '</b><br/>' +
@@ -1157,14 +1083,590 @@ var <?= $_REQUEST['name_w'] ?>_loaded = false;
                             else
                             {
                                 //Non sono stati definiti range
-                                return '<span style="color:' + this.color + '">\u25CF</span> ' + ' <b>' + getMetricDisplayLabel(rowParameters, fieldName) + '</b> @ <b>' + getMetricDisplayLabel(rowParameters, this.series.name) + '</b><br/>' +
+                                return '<span style="color:' + this.color + '">\u25CF</span> ' + ' <b>' + displayNames(this, fieldName) + '</b><br/>' +
                                     '<span style="color:' + this.color + '">\u25CF</span> ' + 'Value: <b>' + this.y + '</b><br/>' +
                                     '<span style="color:' + this.color + '">\u25CF</span> No thresholds defined<br/>' +
                                     '<span style="color:' + this.color + '">\u25CF</span> ' + 'Value Unit: <b>' + valueUnitInPopup + '</b><br/>' +
                                     '<span style="color:' + this.color + '">\u25CF</span> ' + 'Date: <b>' + dataStringInPopup + '</b><br/>';
                             }
                         }
-                    }				
+                    };
+
+        function radarChartLibrary() {
+            return SnapChart.resolveLibrary(styleParameters ? styleParameters.chartLibrary : null, chartLibraryDefault, true);
+        }
+
+        function radarStripHtml(s) {
+            return String(s === null || s === undefined ? '' : s).replace(/<[^>]*>/g, '');
+        }
+
+        // Per-axis min/max: same rule as the Highcharts yAxis list (series range +-20%, or 0..10 with no data).
+        function radarAxisRanges() {
+            var ranges = [];
+            var n = (chartSeriesObject && chartSeriesObject.length) ? chartSeriesObject[0].data.length : 0;
+            for (var m = 0; m < n; m++) {
+                var values = [];
+                for (var k = 0; k < chartSeriesObject.length; k++) {
+                    values.push(chartSeriesObject[k].data[m]);
+                }
+                var min = 0, max = 10;
+                if (filterArray(values).length > 0) {
+                    var curMin = Math.min.apply(null, filterArray(values));
+                    var curMax = Math.max.apply(null, filterArray(values));
+                    min = Math.min(0, curMin - curMin * 0.2);
+                    max = curMax + curMax * 0.2;
+                    if (isNaN(min)) { min = 0; }
+                    if (isNaN(max)) { max = 0; }
+                }
+                if (!(max > min)) {
+                    max = min + 1;  // ECharts needs a non-empty range
+                }
+                ranges.push({min: min, max: max});
+            }
+            return ranges;
+        }
+
+        // Threshold polygons (same data and names as drawThresholds, which adds them to Highcharts on load).
+        function radarThresholdSeries() {
+            var out = [];
+            if ((thresholdsJson !== null) && (thresholdsJson !== undefined) && (thresholdsJson !== 'undefined') && thresholdsJson.thresholdArray &&
+                ((metricNameFromDriver === "undefined") || (metricNameFromDriver === undefined) || (metricNameFromDriver === "null") || (metricNameFromDriver === null)) &&
+                series && series.firstAxis) {
+                for (var i = 0; i < thresholdsJson.thresholdArray.length; i++) {
+                    var thr = thresholdsJson.thresholdArray[i], vertexes = [], j;
+                    for (j = 0; j < series.firstAxis.labels.length; j++) {
+                        vertexes[j] = parseInt(thr[series.firstAxis.labels[j]]);
+                    }
+                    var name = 'Threshold - ' + thr.desc + ":" + thr[series.firstAxis.labels[j]];
+                    out.push({
+                        type: 'radar', name: name, symbol: 'none', z: 1,
+                        lineStyle: {type: [8, 4], width: parseFloat(styleParameters.alrThrLinesWidth) || 1, color: thr.color},
+                        itemStyle: {color: thr.color},
+                        emphasis: {disabled: true},
+                        data: [{name: name, value: vertexes.map(function (v) { return isNaN(v) ? null : v; })}]
+                    });
+                }
+            }
+            return out;
+        }
+
+        // Round step (1, 2, 2.5, 5 x 10^n) >= x, like the Highcharts tick interval.
+        function radarNiceStep(x) {
+            if (!(x > 0)) {
+                return 1;
+            }
+            var e = Math.pow(10, Math.floor(Math.log(x) / Math.LN10));
+            var f = x / e;
+            return (f <= 1 ? 1 : f <= 2 ? 2 : f <= 2.5 ? 2.5 : f <= 5 ? 5 : 10) * e;
+        }
+
+        // Rings: about one per 60px of radius (Highcharts tickPixelInterval), each axis rounded to round steps.
+        // Ring counts near that target are tried and the one wasting the least range is kept.
+        function radarNiceRanges(ranges, radiusPx) {
+            var target = Math.max(2, Math.min(5, Math.round((radiusPx || 120) / 60)));
+            var best = null;
+            for (var split = Math.max(2, target - 1); split <= target + 2; split++) {
+                var waste = 0;
+                var out = ranges.map(function (r) {
+                    var step = radarNiceStep((r.max - r.min) / split);
+                    var min = Math.floor(r.min / step) * step;
+                    while (min + step * split < r.max) {
+                        step = radarNiceStep(step * 1.01);
+                        min = Math.floor(r.min / step) * step;
+                    }
+                    waste += (step * split) / ((r.max - r.min) || 1);
+                    return {min: min, max: min + step * split};
+                });
+                waste += Math.abs(split - target) * 0.05 * ranges.length;  // prefer the target ring count on ties
+                if (best === null || waste < best.waste) {
+                    best = {waste: waste, split: split, ranges: out};
+                }
+            }
+            return {split: best.split, ranges: best.ranges};
+        }
+
+        // Index of the radar axis nearest to pixel (x, y), -1 if unknown.
+        function radarAxisAt(chart, x, y) {
+            try {
+                var cs = chart.getModel().getComponent('radar').coordinateSystem;
+                var a = Math.atan2(-(y - cs.cy), x - cs.cx), best = -1, bestDiff = Infinity;
+                var axes = cs.getIndicatorAxes();
+                for (var i = 0; i < axes.length; i++) {
+                    var d = Math.abs(((a - axes[i].angle) % (2 * Math.PI) + 3 * Math.PI) % (2 * Math.PI) - Math.PI);
+                    if (d < bestDiff) {
+                        bestDiff = d;
+                        best = i;
+                    }
+                }
+                return best;
+            } catch (e) {
+                return -1;
+            }
+        }
+
+        // Translate the rendered text while preserving the axis and series names used by events.
+        function radarCategoryDisplayName(name) {
+            var key = radarStripHtml(name).trim();
+            var fallback = radarStripHtml(getMetricDisplayLabel(rowParameters, name));
+            return metricText.label(rowParameters, key, flipFlag !== true, false, fallback);
+        }
+
+        function radarSeriesDisplayName(name, seriesIndex) {
+            var source = chartSeriesObject && chartSeriesObject[seriesIndex];
+            if (!source || source.name !== name) {
+                source = chartSeriesObject && chartSeriesObject.find(function (entry) { return entry.name === name; });
+            }
+            return metricText.label(rowParameters, name, Boolean(source && source.s4cMetricSeries));
+        }
+
+        // Context like Highcharts' "this" in a point formatter, so the widget's own formatters run unchanged.
+        function radarPointContext(seriesName, axisIndex, value, color) {
+            var category = xAxisCategories ? xAxisCategories[axisIndex] : undefined;
+            return {y: value, x: axisIndex, category: category, key: category, color: color,
+                    series: {name: seriesName}, point: {y: value, category: category, color: color}};
+        }
+
+        function radarTooltip(p) {
+            var values = Array.isArray(p.value) ? p.value : [p.value];
+            var idx = radarHoverAxis;
+            var seriesName = escapeWidgetTranslationHTML(radarSeriesDisplayName(p.seriesName, p.seriesIndex));
+            if (idx >= 0 && idx < values.length && xAxisCategories && typeof xAxisCategories[idx] === 'string') {
+                var point = radarPointContext(p.seriesName, idx, values[idx], p.color);
+                var out = radarPointFormatter.call(point, function (ctx, fieldName) {
+                    return escapeWidgetTranslationHTML(radarCategoryDisplayName(fieldName)) + '</b> @ <b>' + seriesName;
+                });
+                if (out) {
+                    return out;
+                }
+            }
+            // no axis known (or no formatter output): every value of the polygon
+            var html = '<b>' + seriesName + '</b><br/>';
+            for (var i = 0; i < values.length; i++) {
+                var category = xAxisCategories && xAxisCategories[i] !== undefined ? xAxisCategories[i] : i;
+                html += '<span style="color:' + p.color + '">\u25CF</span> ' +
+                        escapeWidgetTranslationHTML(radarCategoryDisplayName(category)) + ': <b>' + values[i] + '</b><br/>';
+            }
+            return html;
+        }
+
+        // F3: the Highcharts y axis of every radar spoke: options min/max as set for Highcharts + data extent
+        function radarHcAxes() {
+            var out = [];
+            var n = (chartSeriesObject && chartSeriesObject.length) ? chartSeriesObject[0].data.length : 0;
+            for (var m = 0; m < n; m++) {
+                var values = [];
+                for (var k = 0; k < chartSeriesObject.length; k++) {
+                    values.push(chartSeriesObject[k].data[m]);
+                }
+                var v = filterArray(values).map(Number).filter(function (x) { return isFinite(x); });
+                var a = {min: 0, max: 10};
+                if (v.length) {
+                    a.dataMin = Math.min.apply(null, v);
+                    a.dataMax = Math.max.apply(null, v);
+                    a.min = Math.min(0, a.dataMin - a.dataMin * 0.2);
+                    a.max = a.dataMax + a.dataMax * 0.2;
+                }
+                out.push(a);
+            }
+            return out;
+        }
+
+        // ECharts options built from the same data as Highcharts (chartSeriesObject, xAxisCategories, styleParameters).
+        // F22: Highcharts label line height and the padding that puts the text centre where Highcharts has it
+        function radarHcLabelLine(fs) {
+            return fs < 24 ? fs + 3 : Math.round(fs * 1.2);
+        }
+        function radarHcLabelPadding(fs) {
+            var h = radarHcLabelLine(fs), d = 4 - Math.round(h * 0.8) + h / 2;
+            return d < 0 ? [0, 0, -2 * d, 0] : [2 * d, 0, 0, 0];
+        }
+
+        function buildEChartsOptions() {
+            var option = SnapChart.echartsBaseOptions({fontFamily: 'Montserrat'});
+            var ranges = radarAxisRanges();
+            var cats = xAxisCategories || [];
+            if (!ranges.length) {
+                option.title = {text: 'No data', left: 'center', top: 'middle', textStyle: {fontSize: 12, color: '#999999'}};
+                return option;
+            }
+            var box = (typeof $ === 'function') ? $('#<?= $_REQUEST['name_w'] ?>_chartContainer') : null;
+            var nice = radarNiceRanges(ranges, box && box.length ? 0.62 * Math.min(box.width(), box.height()) / 2 : 120);
+            ranges = nice.ranges;
+            var gridColor = styleParameters.gridLinesColor || 'rgba(0,0,0,0)';  // F9: no colour -> invisible rings, like Highcharts
+            var gridWidth = (styleParameters.gridLinesWidth === undefined || styleParameters.gridLinesWidth === null || isNaN(parseFloat(styleParameters.gridLinesWidth)))
+                ? 1 : parseFloat(styleParameters.gridLinesWidth);
+            option.radar = {
+                clockwise: true,  // Highcharts polar order: clockwise
+                startAngle: 90 - 180 / ranges.length,  // Highcharts puts the first axis half a step right of the top
+                shape: 'polygon',  // gridLineInterpolation: 'polygon'
+                snapHcGrid: true,  // F9: grid like Highcharts
+                splitNumber: nice.split,
+                snapHc: {axes: radarHcAxes()},  // F3: scale like Highcharts
+                center: ['50%', '47%'],
+                radius: '62%',
+                snapHcPane: true,  // F8: size/position like Highcharts
+                indicator: ranges.map(function (r, i) {
+                    return {name: cats[i] === undefined ? String(i) : String(cats[i]), min: r.min, max: r.max};
+                }),
+                axisName: {
+                    fontFamily: 'Montserrat', fontWeight: 'bold',
+                    fontSize: parseFloat(styleParameters.rowsLabelsFontSize) || 12,
+                    color: styleParameters.rowsLabelsFontColor || '#666666',
+                    formatter: function (name) {
+                        return radarCategoryDisplayName(name);
+                    }
+                },
+                axisLine: {lineStyle: {color: gridColor, width: gridWidth}},
+                splitLine: {lineStyle: {color: gridColor, width: gridWidth}},
+                splitArea: {show: false},
+                snapHcSpokes: {color: gridColor, width: gridWidth},  // F23: Highcharts x-axis grid lines under the spokes
+                axisLabel: {
+                    show: true, showMinLabel: false, showMaxLabel: true,  // showFirstLabel: false, showLastLabel: true
+                    fontFamily: 'Montserrat', fontWeight: 'bold',
+                    fontSize: parseFloat(styleParameters.colsLabelsFontSize) || 11,
+                    color: styleParameters.colsLabelsFontColor || '#999999',
+                    // F22: centred on the spoke point like Highcharts; the padding moves the text centre to 4 px - baseline + line / 2
+                    margin: 0, align: 'center', verticalAlign: 'middle',
+                    lineHeight: radarHcLabelLine(parseFloat(styleParameters.colsLabelsFontSize) || 11),
+                    padding: radarHcLabelPadding(parseFloat(styleParameters.colsLabelsFontSize) || 11),
+                    formatter: function (v) {
+                        return String(Math.round(v * 100) / 100);
+                    }
+                }
+            };
+
+            var showLabels = styleParameters.dataLabels !== 'no';
+            var lineWidth = parseFloat(styleParameters.linesWidth);
+            if (isNaN(lineWidth)) {
+                lineWidth = 2;
+            }
+            var list = [], names = [];
+            for (var i = 0; i < (chartSeriesObject || []).length; i++) {
+                var s = chartSeriesObject[i];
+                var item = {
+                    type: 'radar',
+                    name: s.name,
+                    symbol: 'circle',
+                    symbolSize: 0,  // F4: Highcharts draws no markers on the radar (size 0 keeps the data labels)
+                    lineStyle: {width: lineWidth},
+                    label: {
+                        show: showLabels,
+                        fontFamily: 'Montserrat', fontWeight: 'bold', fontStyle: 'italic',
+                        fontSize: parseFloat(styleParameters.dataLabelsFontSize) || 11,
+                        color: styleParameters.dataLabelsFontColor || '#000000',
+                        formatter: function (p) {
+                            if (styleParameters.dataLabels === 'full') {
+                                return radarSeriesDisplayName(p.seriesName, p.seriesIndex) + ': ' + p.value;
+                            }
+                            var out = labelsFormat.call({y: p.value, series: {name: p.seriesName}});
+                            return (out === null || out === undefined) ? '' : String(out);
+                        }
+                    },
+                    emphasis: {lineStyle: {width: lineWidth}},
+                    snapHcRadarLabelOverlap: true,  // F27: Highcharts hideOverlappingLabels (was labelLayout: {hideOverlap: true})
+                    data: [{name: s.name, value: (s.data || []).map(function (v) {
+                        return (v === null || v === undefined || v === '') ? null : Number(v);
+                    })}]
+                };
+                // F29: fixed palette colour per series (Highcharts colour index = series index), not per shown series
+                var seriesColor = s.color || SnapChart.palette[i % SnapChart.palette.length];
+                item.itemStyle = {color: seriesColor};
+                item.lineStyle.color = seriesColor;
+                item.z = 2 + i / 100;  // F29: later series above the earlier ones, also after a legend toggle
+                list.push(item);
+                names.push(s.name);
+            }
+            option.series = list.concat(radarThresholdSeries());
+
+            option.tooltip.trigger = 'item';
+            option.tooltip.snapHcTip = {gradient: true};  // F41
+            option.tooltip.formatter = radarTooltip;
+
+            option.legend = {
+                show: true, bottom: 0, type: 'plain', snapWrap: true, itemGap: 24, data: names,  // thresholds are not in the legend
+                icon: 'circle', itemWidth: 8, itemHeight: 8,  // F4: Highcharts line-series legend symbol
+                textStyle: {fontFamily: 'Montserrat', fontSize: parseFloat(styleParameters.legendFontSize) || 12,
+                            color: styleParameters.legendFontColor || '#333333'},
+                formatter: function (name) {
+                    return radarSeriesDisplayName(name);
+                }
+            };
+            (function (lg) {  // F14: legend like Highcharts (itemDistance 24, rows = line height, bold, text-shadow)
+                var fs = lg.textStyle.fontSize;
+                lg.bottom = 13;
+                lg.itemGap = 0;
+                lg.textStyle.padding = [0, 24, 0, 0];
+                lg.textStyle.lineHeight = fs < 24 ? fs + 3 : Math.round(fs * 1.2);
+                lg.textStyle.fontWeight = 'bold';
+                lg.textStyle.textShadowColor = 'rgba(0,0,0,0.25)';
+                lg.textStyle.textShadowBlur = 1;
+                lg.textStyle.textShadowOffsetX = 1;
+                lg.textStyle.textShadowOffsetY = 1;
+            })(option.legend);
+            option.legend.data = names.map(function (n, k) {  // F4: one marker symbol per series, like Highcharts
+                return {name: n, icon: ['circle', 'diamond', 'rect', 'triangle', 'triangle'][k % 5]};
+            });
+            return option;
+        }
+
+        // Legend click for CSBL code, the same selectedData as the Highcharts legendItemClick handler.
+        function onRadarLegendSelectChanged(params) {
+            if (!(styleParameters.enableCKEditor && styleParameters.enableCKEditor == "ckeditor" && code)) {
+                return;
+            }
+            var selectedData = {event: "legendItemClick", layers: [], metrics: []};
+            var cats = xAxisCategories || [];
+            for (var m = 0; m < cats.length; m++) {
+                selectedData.metrics[m] = cats[m];
+            }
+            var it = 0;
+            for (var name in params.selected) {
+                selectedData.layers[it++] = {name: name, visible: !!params.selected[name]};
+            }
+            let j = 1;
+            var events;
+            if (sessionStorage.getItem("events") == null) {
+                events = ["RadarLegendClick1"];
+                sessionStorage.setItem("events", JSON.stringify(events));
+            } else {
+                events = JSON.parse(sessionStorage.getItem("events"));
+                for (var e in events) {
+                    if (events[e].slice(0, 16) == "RadarLegendClick") j = j + 1;
+                }
+                events.push("RadarLegendClick" + j);
+                sessionStorage.setItem("events", JSON.stringify(events));
+            }
+            let newId = "RadarLegendClick" + j;
+            $('#BIMenuCnt').append('<div id="' + newId + '" class="row" data-selected="false"></div>');
+            $('#' + newId).append('<div class="col-md-12 orgMenuSubItemCnt">' + newId + '</div>');
+            $('#' + newId).on("click", function () {
+                var widgets = JSON.parse(sessionStorage.getItem("widgets"));
+                var index = JSON.parse(sessionStorage.getItem("events")).indexOf(newId);
+                for (var w in widgets) {
+                    if (widgets[w] != null) {
+                        $('body').trigger({type: "reloadPreviousContent_" + widgets[w], index: index});
+                    }
+                }
+            });
+            $('#' + newId).mouseover(function () { $('#' + newId).css('cursor', 'pointer'); });
+            if (connections != null) {
+                selectedData.connections = connections;
+            }
+            selectedDataJson = JSON.stringify(selectedData);
+            try {
+                execute_<?= $_REQUEST['name_w'] ?>(selectedDataJson);
+            } catch (e) {
+                console.log("Error in JS function from legend click on " + widgetName);
+            }
+        }
+
+        function drawDiagram(timeDomain) {
+            var lib = radarChartLibrary();
+            var containerSel = '#<?= $_REQUEST['name_w'] ?>_chartContainer';
+            if (lib === 'echarts') {
+                radarHoverAxis = -1;
+                var handle = SnapChart.create('echarts', containerSel, buildEChartsOptions());
+                if (handle) {
+                    var chart = handle.chart;
+                    // ECharts radar tooltips are per polygon: track the nearest axis to show the Highcharts per-point tooltip
+                    chart.getZr().on('mousemove', function (e) {
+                        var idx = radarAxisAt(chart, e.offsetX, e.offsetY);
+                        if (idx !== radarHoverAxis) {
+                            radarHoverAxis = idx;
+                            chart.dispatchAction({type: 'showTip', x: e.offsetX, y: e.offsetY});
+                        }
+                    });
+                    chart.on('click', function (params) {
+                        if (params.componentType === 'series' && params.event) {
+                            var idx = radarAxisAt(chart, params.event.offsetX, params.event.offsetY);
+                            var values = Array.isArray(params.value) ? params.value : [];
+                            onRadarPointClick(xAxisCategories ? xAxisCategories[idx] : undefined, params.seriesName, values[idx]);
+                        }
+                    });
+                    chart.on('legendselectchanged', onRadarLegendSelectChanged);
+                    metricText.refreshECharts(handle, rowParameters);
+                }
+            } else if (lib === 'highcharts') {
+                if (window.echarts && echarts.getInstanceByDom($(containerSel)[0])) {
+                    SnapChart.dispose(containerSel);
+                }
+                drawDiagramHighcharts(timeDomain);
+            } else {
+                SnapChart.showNotAvailable(containerSel);
+            }
+        }
+        // --- end patches-echarts ---
+
+	    function drawDiagramHighcharts(timeDomain) {
+
+            if(timeDomain)
+            {
+                xAxisType = 'datetime';
+                xAxisCategories = null;
+            }
+            else
+            {
+                xAxisType = null;
+            }
+
+            // GP - Different scale yaxis
+            let yaxisOpts = "[";
+            let yaxisOptsJson = null;
+            let yaxisMin = [];
+            let yaxisMax = [];
+            let orderedSeriesForMinMax = [];
+
+            for( let m = 0; m < chartSeriesObject[0].data.length; m++) {
+
+                orderedSeriesForMinMax[m] = [];
+
+                for (let n = 0; n < chartSeriesObject.length; n++) {
+
+                    orderedSeriesForMinMax[m].push(chartSeriesObject[n].data[m]);
+
+                }
+
+                if (filterArray(orderedSeriesForMinMax[m]).length > 0) {
+                    let currentMinVal = Math.min.apply(null, filterArray(orderedSeriesForMinMax[m]));
+                    //    let currentMaxVal = Math.max(chartSeriesObject[n].data);
+                    let currentMaxVal = Math.max.apply(null, filterArray(orderedSeriesForMinMax[m]));
+                    // increase yaxis range of 20% with respect to max and min series values
+                    yaxisMin[m] = Math.min(0, currentMinVal - currentMinVal * 0.2);
+                    yaxisMax[m] = currentMaxVal + currentMaxVal * 0.2;
+                    if (isNaN(yaxisMin[m])) {
+                        yaxisMin[m] = 0;
+                    }
+                    if (isNaN(yaxisMax[m])) {
+                        yaxisMax[m] = 0;
+                    }
+                } else {
+                    yaxisMin[m] = 0;
+                    yaxisMax[m] = 10;
+                }
+
+                if (m == chartSeriesObject[0].data.length - 1) {
+                    yaxisOpts = yaxisOpts + '{"gridLineInterpolation": "polygon", "lineWidth": 0, "gridZIndex": 0, "gridLineColor": "' + styleParameters.gridLinesColor + '", "gridLineWidth": ' + styleParameters.gridLinesWidth + ', "title": {"text": null}, "labels": {"overflow": "justify", "style": {"fontFamily": "Montserrat", "fontSize": "' + styleParameters.colsLabelsFontSize + 'px", "fontWeight": "bold", "color": "' + styleParameters.colsLabelsFontColor + '", "text-shadow": "1px 1px 1px rgba(0,0,0,0.25)"}}, "min": ' + yaxisMin[m] + ', "max": ' + yaxisMax[m] + '}]';
+                } else {
+                    yaxisOpts = yaxisOpts + '{"gridLineInterpolation": "polygon", "lineWidth": 0, "gridZIndex": 0, "gridLineColor": "' + styleParameters.gridLinesColor + '", "gridLineWidth": ' + styleParameters.gridLinesWidth + ', "title": {"text": null}, "labels": {"overflow": "justify", "style": {"fontFamily": "Montserrat", "fontSize": "' + styleParameters.colsLabelsFontSize + 'px", "fontWeight": "bold", "color": "' + styleParameters.colsLabelsFontColor + '", "text-shadow": "1px 1px 1px rgba(0,0,0,0.25)"}}, "min": ' + yaxisMin[m] + ', "max": ' + yaxisMax[m] + '}, '
+                }
+
+            }
+
+            yaxisOptsJson = JSON.parse(yaxisOpts);
+
+            var metricChart = Highcharts.chart('<?= $_REQUEST['name_w'] ?>_chartContainer', {
+                chart: {
+                    type: 'line',
+                    polar: true,
+                    backgroundColor: 'transparent',
+                    parallelCoordinates: true,
+                    parallelAxes: {
+                        labels: {
+                            style: {
+                                color: '#999999'
+                            }
+                        },
+                        gridLineWidth: 1,
+                        lineWidth: 2,
+                        showFirstLabel: false,
+                        showLastLabel: true
+                    },
+                    //Funzione di applicazione delle soglie
+                    events: {
+                        load: onDraw
+                    }
+                },
+                //Per disabilitare il menu in alto a destra
+                exporting:
+                    {
+                        enabled: false
+                    },
+                //Non cancellare sennò ci mette il titolo di default
+                title: {
+                    text: ''
+                },
+                //Non cancellare sennò ci mette il sottotitolo di default
+                subtitle: {
+                    text: ''
+                },
+                //Vertici del poligono
+                xAxis: {
+                    categories: xAxisCategories,
+                    tickmarkPlacement: 'on',
+                    lineWidth: 0,
+                    gridLineColor: styleParameters.gridLinesColor,
+                    gridLineWidth: styleParameters.gridLinesWidth,
+                    title: {//Non mostriamolo, è brutto a vedersi
+                        align: 'high',
+                        offset: 0,
+                        text: null,
+                        rotation: 0,
+                        y: 5,
+                        style: {
+                            fontFamily: 'Montserrat',
+                            fontSize: styleParameters.rowsLabelsFontSize + "px",
+                            fontWeight: 'bold',
+                            fontStyle: 'italic',
+                            color: styleParameters.rowsLabelsFontColor,
+                            "text-shadow": "1px 1px 1px rgba(0,0,0,0.25)"
+                        }
+                    },
+                    labels: {
+                        enabled: true,
+                        useHTML: false,
+                        // Categories stay technical keys (used by clicks and thresholds): translate only the shown text
+                        formatter: function () {
+                            var label = metricText.htmlLabel(rowParameters, this.value, flipFlag !== true);
+                            return (label !== this.value) ? label : this.axis.defaultLabelFormatter.call(this);
+                        },
+                        style: {
+                            fontFamily: 'Montserrat',
+                            fontSize: styleParameters.rowsLabelsFontSize + "px",
+                            fontWeight: 'bold',
+                            color: styleParameters.rowsLabelsFontColor,
+                            "text-shadow": "1px 1px 1px rgba(0,0,0,0.25)"
+                        }
+                    }
+                },
+                yAxis: yaxisOptsJson,
+             //   yAxis: {
+                //    gridLineInterpolation: 'polygon',
+                //    lineWidth: 0,
+                //    gridZIndex: 0,
+                //    gridLineColor: styleParameters.gridLinesColor,
+                //    gridLineWidth: styleParameters.gridLinesWidth,
+                //    title: {
+                //        text: null
+                //    },
+                //    labels: {
+                //        overflow: 'justify',
+                //        style: {
+                //            fontFamily: 'Montserrat',
+                //            fontSize: styleParameters.colsLabelsFontSize + "px",
+                //            fontWeight: 'bold',
+                //            color: styleParameters.colsLabelsFontColor,
+                 //           "text-shadow": "1px 1px 1px rgba(0,0,0,0.25)"
+                //        }
+                 //   }
+              //  },
+                tooltip: {
+                    style: {
+                        fontFamily: 'Montserrat',
+                        fontSize: 12 + "px",
+                        color: 'black',
+                        "text-shadow": "1px 1px 1px rgba(0,0,0,0.15)",
+                        "z-index": 5
+                    },
+                    useHTML: false,
+                    backgroundColor: {
+                        linearGradient: [0, 0, 0, 60],
+                        stops: [
+                            [0, '#FFFFFF'],
+                            [1, '#E0E0E0']
+                        ]
+                    },
+                    headerFormat: null,
+                    pointFormatter: radarHighchartsPointFormatter
                 },
                 plotOptions: {
                     line: {
@@ -1259,67 +1761,7 @@ var <?= $_REQUEST['name_w'] ?>_loaded = false;
 						 point: {
 							 events: {
 								click: function() {
-									if (styleParameters.enableCKEditor && styleParameters.enableCKEditor == "ckeditor" && code != null && code != "null") {
-										//console.log(this);
-										//
-										//
-										/*var data_execute =[];
-										data_execute['value'] = this.y;
-										data_execute['metricname']=this.series.name;
-										data_execute['metricType']=this.category;
-										data_execute['date']=seriesDataArray[0].measuredTime;   */
-
-										selectedData = {};
-                                        selectedData.event = "click";
-                                        selectedData.value = {};
-                                        selectedData.value.metricType = this.category;
-                                        selectedData.value.metricName = this.series.name;
-                                        if (connections != null) {
-                                            selectedData.connections = connections;
-                                        }
-                                        selectedDataJson = JSON.stringify(selectedData);
-                                        try {
-                                            execute_<?= $_REQUEST['name_w'] ?>(selectedDataJson);
-                                            let j=1;
-                                            if(sessionStorage.getItem("events") == null){
-
-                                                var events = [];
-                                                events.push("RadarClick1");
-                                                sessionStorage.setItem("events", JSON.stringify(events));
-                                            }
-                                            else{
-                                                var events = JSON.parse(sessionStorage.getItem("events"));
-                                                for(var e in events){
-                                                    if(events[e].slice(0,10) == "RadarClick")
-                                                        j = j+1;
-                                                }
-                                                events.push("RadarClick" + j);
-                                                sessionStorage.setItem("events", JSON.stringify(events));
-                                            }
-
-                                            let newId = "RadarClick"+j;
-                                            $('#BIMenuCnt').append('<div id="'+newId+'" class="row" data-selected="false"></div>');
-                                            $('#'+newId).append('<div class="col-md-12 orgMenuSubItemCnt">'+newId+'</div>' );
-                                            $('#'+newId).on( "click", function() {
-                                                var widgets = JSON.parse(sessionStorage.getItem("widgets"));
-                                                var index = JSON.parse(sessionStorage.getItem("events")).indexOf(newId);
-                                                for(var w in widgets){
-                                                    if(widgets[w] != null){
-                                                        $('body').trigger({
-                                                            type: "reloadPreviousContent_"+widgets[w],
-                                                            index: index
-                                                        });
-                                                    }
-                                                }
-                                            });
-                                            $( '#'+newId ).mouseover(function() {
-                                                $('#'+newId).css('cursor', 'pointer');
-                                            });
-                                        } catch(e) {
-                                            console.log("Error in JS function from click on " + widgetName);
-                                        }
-									}
-									//alert ('Category: '+ this.category +', value: '+ this.y);
+									onRadarPointClick(this.category, this.series.name, this.y);
 								}
 							}
 						}
@@ -1329,7 +1771,7 @@ var <?= $_REQUEST['name_w'] ?>_loaded = false;
                     enabled: true,
                     useHTML: false,
                     labelFormatter: function () {
-                        return getMetricDisplayLabel(rowParameters, this.name);
+                        return seriesDisplayName(this);
                     },
                     layout: 'horizontal',
                     align: 'center',
@@ -1355,6 +1797,7 @@ var <?= $_REQUEST['name_w'] ?>_loaded = false;
                 series: chartSeriesObject
             });
 
+            metricText.refreshChart(metricChart, rowParameters);
         }
 
         function populateWidget(fromAggregate, fromCode) {
@@ -1384,7 +1827,7 @@ var <?= $_REQUEST['name_w'] ?>_loaded = false;
 			}
 
             let aggregationFlag = false;
-            if (rowParameters != null) {
+            if (rowParameters != null && rowParameters.length > 0) {
                 if (rowParameters[0].metricHighLevelType == "Sensor" || rowParameters[0].metricHighLevelType == "MyKPI" || rowParameters[0].metricHighLevelType == "IoT Device Variable" || rowParameters[0].metricHighLevelType == "Data Table Variable" || rowParameters[0].metricHighLevelType == "Mobile Device Variable") {
                     aggregationFlag = true;
                 }
@@ -1429,8 +1872,8 @@ var <?= $_REQUEST['name_w'] ?>_loaded = false;
                                         legendWidth = $("#<?= $_REQUEST['name_w'] ?>_content").width();
                                         xAxisCategories = getXAxisCategories(series, widgetHeight);
 
+                                        showWidgetContent(widgetName);
                                         if (firstLoad !== false) {
-                                            showWidgetContent(widgetName);
                                             $('#<?= $_REQUEST['name_w'] ?>_noDataAlert').hide();
                                             $("#<?= $_REQUEST['name_w'] ?>_chartContainer").show();
                                             $("#<?= $_REQUEST['name_w'] ?>_table").show();
@@ -1564,20 +2007,8 @@ var <?= $_REQUEST['name_w'] ?>_loaded = false;
 
                             //getMyKPIValues(rowParameters, i, null, 1, function (extractedData) {
 							getMyKPIValues(rowParameters, i, fromDate_url, 1, function (extractedData) {
-							    let countEmpty = 0;
-                                if (extractedData) {
-                                    if (Object.keys(extractedData).length > 0) {
-                                        seriesDataArray.push(extractedData);
-                                    } else {
-                                        countEmpty++;
-                                    }
-                                } else {
-                                    console.log("Dati Smart City non presenti");
-                                    seriesDataArray.push(undefined);
-                                }
-                                //if (endFlag === true) {
-                                // Alla fine quando si arriva all'ultimo record ottenuto dalle varie chiamate asincrone
-                                if (rowParameters.length === seriesDataArray.length - countEmpty) {
+                                seriesDataArray.push(extractedData);
+                                if (rowParameters.length === seriesDataArray.length) {
                                     // DO FINAL SERIALIZATION
                                     serializeAndDisplay(rowParameters, seriesDataArray, editLabels, groupByAttr, fromCode)
                                 }
@@ -1609,8 +2040,8 @@ var <?= $_REQUEST['name_w'] ?>_loaded = false;
                             legendWidth = $("#<?= $_REQUEST['name_w'] ?>_content").width();
                             xAxisCategories = getXAxisCategories(series, widgetHeight);
 
+                            showWidgetContent(widgetName);
                             if (firstLoad !== false) {
-                                showWidgetContent(widgetName);
                                 $('#<?= $_REQUEST['name_w'] ?>_noDataAlert').hide();
                                 $("#<?= $_REQUEST['name_w'] ?>_chartContainer").show();
                                 $("#<?= $_REQUEST['name_w'] ?>_table").show();
@@ -1763,7 +2194,7 @@ var <?= $_REQUEST['name_w'] ?>_loaded = false;
         $(document).on('resizeHighchart_' + widgetName, function(event) 
         {
             showHeader = event.showHeader;
-            $('#<?= $_REQUEST['name_w'] ?>_chartContainer').highcharts().reflow();
+            SnapChart.resize('#<?= $_REQUEST['name_w'] ?>_chartContainer'); // patches-echarts: was .highcharts().reflow()
         });
 
         $.ajax({
@@ -2080,25 +2511,21 @@ var <?= $_REQUEST['name_w'] ?>_loaded = false;
                 $('#<?= $_REQUEST['name_w'] ?>_datetimepicker').val='';
             }
 
-            $('#<?= $_REQUEST['name_w'] ?>_datetimepicker').datetimepicker().on('dp.show',function(){
-                $('.media').css({'overflow':'visible', 'z-index':'1000000'});
-            }).on('dp.hide',function(){
-                $('.media').css({'overflow':'hidden'});
-            })
-
-            $('#<?= $_REQUEST['name_w'] ?>_datetimepicker').datetimepicker().on('dp.change', function (e) {  
-                var date = $('#<?= $_REQUEST['name_w'] ?>_datetimepicker').data("DateTimePicker").date();
+            seriesCalendar.on('dp.change', function (event) {
+                // Reopening the picker can reparse its input without the hidden seconds.
+                if (event.date && event.oldDate && event.date.isSame(event.oldDate, 'minute')) {
+                    return;
+                }
+                var date = event.date || null;
                 dateChoice = date;
                 timeNavCount = 0;
-                    //populateWidget(true, timeRange, null, 0);
-					var timeRange = dateChoice;
-                    //console.log(date);
-                    set_time(date);
-					populateWidget(date);
-                    //loadHyperCube();
-                    //drawDiagram(true, xAxisFormat, yAxisType);
+                if (date) {
+                    setupLoadingPanel(widgetName, widgetContentColor, true);
+                }
+                set_time(date);
+                populateWidget(date);
             });
-            $('#<?= $_REQUEST['name_w'] ?>_datetimepicker').data("DateTimePicker").clear()
+            seriesCalendar.data('DateTimePicker').clear();
 
                 if (<?= $_REQUEST['name_w'] ?>_loaded==false){
 
@@ -2135,19 +2562,21 @@ var <?= $_REQUEST['name_w'] ?>_loaded = false;
         
         <?php include '../widgets/widgetHeader.php'; ?>
         <?php include '../widgets/widgetCtxMenu.php'; ?>
-        <div id="<?= $_REQUEST['name_w'] ?>_loading" class="loadingDiv">
-            <div class="loadingTextDiv">
-                <p>Loading data, please wait</p>
+        <div style="position: relative;">
+            <div id="<?= $_REQUEST['name_w'] ?>_loading" class="loadingDiv series-loading-overlay" style="position: absolute; top: 0; left: 0; z-index: 1;">
+                <div class="loadingTextDiv">
+                    <p>Loading data, please wait</p>
+                </div>
+                <div class ="loadingIconDiv">
+                    <i class='fa fa-spinner fa-spin'></i>
+                </div>
             </div>
-            <div class ="loadingIconDiv">
-                <i class='fa fa-spinner fa-spin'></i>
+
+            <div id="<?= $_REQUEST['name_w'] ?>_content" class="content">
+                <?php include '../widgets/commonModules/widgetDimControls.php'; ?>
+                <p id="<?= $_REQUEST['name_w'] ?>_noDataAlert" style='text-align: center; font-size: 18px; display:none'>Nessun dato disponibile</p>
+                <div id="<?= $_REQUEST['name_w'] ?>_chartContainer" class="chartContainer"></div>
             </div>
-        </div>
-       
-        <div id="<?= $_REQUEST['name_w'] ?>_content" class="content">
-            <?php include '../widgets/commonModules/widgetDimControls.php'; ?>	
-            <p id="<?= $_REQUEST['name_w'] ?>_noDataAlert" style='text-align: center; font-size: 18px; display:none'>Nessun dato disponibile</p>
-            <div id="<?= $_REQUEST['name_w'] ?>_chartContainer" class="chartContainer"></div>
         </div>
 		<!-- -->
 		<div style="position: relative;">
@@ -2160,7 +2589,7 @@ var <?= $_REQUEST['name_w'] ?>_loaded = false;
 
                         </div>
                                 <div class ="form-group" style="float: left;width:30%; ">  
-                                <div class ='input-group date' id='<?= $_REQUEST['name_w'] ?>_datetimepicker'>
+                                <div class ='input-group date series-calendar' id='<?= $_REQUEST['name_w'] ?>_datetimepicker'>
                                   <input type ='text' class="form-control" />
                                   <span class ="input-group-addon">
                                     <span class ="glyphicon glyphicon-calendar"></span>

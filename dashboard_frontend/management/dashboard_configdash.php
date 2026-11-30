@@ -2596,7 +2596,192 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['langSelectorVisible']
                             <input type="hidden" id="parametersDiffRight" name="parametersDiffRight" />
                             <input type="hidden" id="barsColorsMRight" name="barsColorsMRight" />   -->
                         </div>
-                        
+
+                        <!-- Highcharts -> ECharts migration (patches-echarts): per-widget chart library, saved as styleParameters.chartLibrary.
+                             Outside #specificParamsM on purpose: the widget-specific code removes every .row inside it.
+                             Shown (and posted) only if highchartsEnabled AND the widget type has an ECharts version. -->
+                        <div class="well" id="chartLibraryBlockM" style="display: none; clear: both; width: 100%; margin-top: 10px;">
+                            <div style="display: flex; align-items: center; flex-wrap: wrap; gap: 10px;">
+                                <label for="chartLibraryM" class="control-label addWidgetParLabel" style="margin: 0;"><?= _("Chart library")?></label>
+                                <select class="form-control" id="chartLibraryM" name="chartLibraryM" style="width: auto; min-width: 260px;" disabled>
+                                    <option value=""><?= _("Platform default") ?> (<?= $chartLibraryDefault === 'echarts' ? 'ECharts' : 'Highcharts' ?>)</option>
+                                    <option value="echarts">ECharts</option>
+                                    <option value="highcharts">Highcharts</option>
+                                </select>
+                            </div>
+                        </div>
+                        <script type="text/javascript">
+                            var chartLibraryConf = {
+                                highchartsEnabled: <?= !empty($highchartsEnabled) ? 'true' : 'false' ?>,
+                                echartsWidgets: <?= json_encode(isset($chartLibraryEChartsWidgets) && is_array($chartLibraryEChartsWidgets) ? array_values($chartLibraryEChartsWidgets) : array()) ?>
+                            };
+                            function chartLibraryInitEditRow(widgetType, styleParamsRaw) {
+                                var block = $('#chartLibraryBlockM');
+                                var select = $('#chartLibraryM');
+                                if (!chartLibraryConf.highchartsEnabled || chartLibraryConf.echartsWidgets.indexOf(widgetType) < 0) {
+                                    select.val('').prop('disabled', true);
+                                    block.hide();
+                                    return;
+                                }
+                                var saved = '';
+                                try {
+                                    var sp = (typeof styleParamsRaw === 'string') ? JSON.parse(styleParamsRaw) : styleParamsRaw;
+                                    if (sp && (sp.chartLibrary === 'echarts' || sp.chartLibrary === 'highcharts')) {
+                                        saved = sp.chartLibrary;
+                                    }
+                                } catch (e) {
+                                    saved = '';
+                                }
+                                select.prop('disabled', false).val(saved);
+                                block.show();
+                            }
+                        </script>
+                        <!-- end patches-echarts -->
+
+                        <!-- patches-echarts F36: data sources table (label / query or service URI / value type, add and remove rows) for
+                             BarSeries, PieChart and RadarSeries, like CurvedLineSeries. Posted as snapSourcesM only after a change. -->
+                        <div class="well" id="snapSourcesBlockM" style="display: none; clear: both; width: 100%; margin-top: 10px;">
+                            <label class="control-label addWidgetParLabel" style="margin: 0;"><?= _("Data sources")?></label>
+                            <table id="snapSourcesTableM" class="table table-bordered table-condensed" style="margin: 8px 0 4px 0;"></table>
+                            <div id="snapSourcesNoteM" style="font-size: 12px;"></div>
+                            <input type="hidden" id="snapSourcesM" name="snapSourcesM" value="" disabled />
+                            <input type="hidden" id="snapSourcesResetM" name="snapSourcesResetM" value="" disabled />
+                        </div>
+                        <script type="text/javascript">
+                            var snapSourcesRows = null, snapSourcesStart = null, snapSourcesWithValueLabel = true, snapSourcesLocked = false;
+                            function snapSourcesUri(metricId) {  // the URI shown for a row; the saved metricId keeps its own form
+                                var id = String(metricId === undefined || metricId === null ? '' : metricId);
+                                var p = id.split('serviceUri=');
+                                return p.length > 1 ? p[1].replace(/&format=json.*$/, '') : id;
+                            }
+                            function snapSourcesCount(rows, field) {
+                                return new Set(rows.map(function (r) { return r[field]; })).size;
+                            }
+                            function snapSourcesRowOk(r) { return !!(r.metricName && r.metricType && r.metricId) || r.metricHighLevelType === 'Dynamic' || r.metricHighLevelType === 'KPI'; }
+                            function snapSourcesChanged() {
+                                // rows still being filled in are not posted
+                                var rows = snapSourcesRows.filter(snapSourcesRowOk), dup = {}, isDup = false;
+                                rows.forEach(function (r) {
+                                    var k = r.metricName + '\u0000' + r.metricType;
+                                    isDup = isDup || dup[k];
+                                    dup[k] = true;
+                                });
+                                var note = '';
+                                if (rows.length < snapSourcesRows.length) { note = 'Rows without label, URI or value type are not saved.'; }
+                                if (isDup) { note += ' Two rows have the same label and value type: only one of them would be drawn.'; }
+                                $('#snapSourcesNoteM').text(note).css('color', note ? '#c00' : '');
+                                $('#snapSourcesM').val(JSON.stringify(rows)).prop('disabled', rows.length === 0);
+                                var reset = snapSourcesCount(rows, 'metricName') !== snapSourcesCount(snapSourcesStart, 'metricName') ||
+                                    snapSourcesCount(rows, 'metricType') !== snapSourcesCount(snapSourcesStart, 'metricType');
+                                $('#snapSourcesResetM').val(reset ? '1' : '').prop('disabled', !reset);
+                            }
+                            function snapSourcesCell(row, get, set, locked) {
+                                var input = $('<input type="text" class="form-control" style="width: 100%;" />').val(get(row) || '').prop('disabled', !!locked);
+                                input.data('snapSourceValue', function () { return get(row) || ''; });
+                                input.on('change', function () {
+                                    set(row, $(this).val().trim());
+                                    snapSourcesChanged();
+                                    // Sync related cells without removing the input or button that is gaining focus.
+                                    $('#snapSourcesTableM input').each(function () {
+                                        var cell = $(this);
+                                        cell.val(cell.data('snapSourceValue')());
+                                    });
+                                });
+                                input.on('keydown', function (e) { if (e.which === 13) { e.preventDefault(); $(this).blur(); } });
+                                return $('<td></td>').append(input);
+                            }
+                            function snapSourcesDraw() {
+                                var table = $('#snapSourcesTableM').empty();
+                                var head = $('<tr></tr>').append('<td>Label</td><td>Query, Query ID or Service URI</td><td>Value Type</td>');
+                                if (snapSourcesWithValueLabel) { head.append('<td>Value Type Label</td>'); }
+                                var plus = $('<a href="#"><i class="fa fa-plus" style="font-size:24px;color:#337ab7"></i></a>');
+                                plus.on('click', function (e) {
+                                    e.preventDefault();
+                                    snapSourcesRows.push({metricId: '', metricHighLevelType: 'Sensor', metricName: '', metricType: ''});
+                                    snapSourcesChanged();
+                                    snapSourcesDraw();
+                                });
+                                table.append(head.append($('<td style="width:40px"></td>').append(snapSourcesLocked ? '' : plus)));
+                                snapSourcesRows.forEach(function (row, n) {
+                                    var other = row.metricHighLevelType === 'Dynamic' || row.metricHighLevelType === 'KPI';
+                                    var tr = $('<tr></tr>');
+                                    tr.append(snapSourcesCell(row, function (r) { return r.metricName; }, function (r, v) {
+                                        if (v === '') { return; }
+                                        var old = r.metricName;
+                                        // the same device has one label: the other rows of the same source follow
+                                        snapSourcesRows.forEach(function (o) { if (o === r || (old && o.metricId === r.metricId && o.metricName === old)) { o.metricName = v; } });
+                                        if (old) { $('input[name^=deviceLabelsM_]').each(function () { if ($(this).val() === old) { $(this).val(v); } }); }
+                                    }, other || snapSourcesLocked));
+                                    tr.append(snapSourcesCell(row, function (r) { return snapSourcesUri(r.metricId); }, function (r, v) {
+                                        if (v === snapSourcesUri(r.metricId)) { return; }
+                                        var isQuery = v.indexOf('datamanager/api/v1/poidata/') >= 0;
+                                        var isUri = !isQuery && (/^urn:/i.test(v) || v.indexOf('://') >= 0 || v.indexOf('serviceUri=') >= 0);
+                                        r.metricId = v;  // a plain service URI, as the wizard saves it
+                                        r.metricHighLevelType = isUri ? (['Sensor', 'IoT Device Variable', 'Data Table Variable', 'Mobile Device Variable'].indexOf(r.metricHighLevelType) >= 0 ? r.metricHighLevelType : 'Sensor') : 'MyKPI';
+                                        delete r.serviceUri;
+                                        delete r.smField;
+                                        if (!r.metricName && isUri) { r.metricName = v.replace(/&.*$/, '').split('/').pop(); }
+                                    }, other));
+                                    tr.append(snapSourcesCell(row, function (r) { return r.metricType; }, function (r, v) { r.metricType = v; delete r.smField; }, other || snapSourcesLocked));
+                                    if (snapSourcesWithValueLabel) {
+                                        tr.append(snapSourcesCell(row, function (r) { return r.metricLabel; }, function (r, v) {
+                                            // one label per value type
+                                            snapSourcesRows.forEach(function (o) {
+                                                if (o === r || o.metricType === r.metricType) { if (v === '') { delete o.metricLabel; } else { o.metricLabel = v; } }
+                                            });
+                                        }, other));
+                                    }
+                                    var del = $('<a href="#"><i class="fa fa-close" style="font-size:24px;color:red"></i></a>');
+                                    del.on('click', function (e) {
+                                        e.preventDefault();
+                                        if (snapSourcesRows.length > 1) { snapSourcesRows.splice(n, 1); snapSourcesChanged(); snapSourcesDraw(); }
+                                    });
+                                    tr.append($('<td></td>').append(snapSourcesLocked ? '' : del));
+                                    table.append(tr);
+                                });
+                            }
+                            function snapSourcesHasThresholds(thresholds) {
+                                if (typeof thresholds === 'string') {
+                                    try { thresholds = JSON.parse(thresholds); } catch (e) { return false; }
+                                }
+                                if (!thresholds) { return false; }
+                                if (Array.isArray(thresholds.thresholdArray) && thresholds.thresholdArray.length > 0) { return true; }
+                                var axes = thresholds.thresholdObject;
+                                return !!axes && [axes, axes.firstAxis, axes.secondAxis].some(function (axis) {
+                                    return axis && Array.isArray(axis.fields) && axis.fields.some(function (field) {
+                                        return field && Array.isArray(field.thrSeries) && field.thrSeries.length > 0;
+                                    });
+                                });
+                            }
+                            function snapSourcesInitEditRow(widgetType, rowParamsRaw, thresholdsRaw) {
+                                var block = $('#snapSourcesBlockM'), rows = null;
+                                $('#snapSourcesM, #snapSourcesResetM').val('').prop('disabled', true);
+                                $('#snapSourcesNoteM').text('');
+                                if (['widgetBarSeries', 'widgetPieChart', 'widgetRadarSeries'].indexOf(widgetType) >= 0) {
+                                    try {
+                                        rows = (typeof rowParamsRaw === 'string') ? JSON.parse(rowParamsRaw) : rowParamsRaw;
+                                    } catch (e) {
+                                        rows = null;
+                                    }
+                                }
+                                if (!Array.isArray(rows) || !rows.length || rows.some(function (row) {
+                                    return !row || typeof row !== 'object' || Array.isArray(row);
+                                })) {  // not a readable aggregation source list
+                                    block.hide();
+                                    return;
+                                }
+                                snapSourcesRows = JSON.parse(JSON.stringify(rows));
+                                snapSourcesStart = JSON.parse(JSON.stringify(rows));
+                                snapSourcesWithValueLabel = widgetType !== 'widgetPieChart';  // the pie has its own value name labels
+                                // saved thresholds are tied to the present labels: only the URI and the value label can change
+                                snapSourcesLocked = snapSourcesHasThresholds(thresholdsRaw);
+                                if (snapSourcesLocked) { $('#snapSourcesNoteM').text('This widget has thresholds: remove them to change labels or add sources.').css('color', ''); }
+                                snapSourcesDraw();
+                                block.show();
+                            }
+                        </script>
+                        <!-- end patches-echarts F36 -->
+
                         <input type="hidden" id="dashboardIdUnderEdit" name="dashboardIdUnderEdit" />
                         <input type="hidden" id="dashboardUser" name="dashboardUser" />
                         <input type="hidden" id="dashboardEditor" name="dashboardEditor" />
@@ -19148,6 +19333,7 @@ $('#dashboardEditHeaderMenu').on('click', '.langSelectorVisibility', function ()
                                     $('#delWidgetRunningMsg').hide();
                                     $('#delWidgetOkMsg').show();
                                     $('#' + widgetName + '_widgetCtxMenu').remove();
+                                    if (window.SnapChart) { SnapChart.disposeIn($('li[id=' + $('#widgetToDelNameHidden').val() + ']')[0]); } // patches-echarts: free ECharts/Highcharts instances
                                     gridster.remove_widget($('li[id=' + $('#widgetToDelNameHidden').val() + ']'));
                                     
                                     setTimeout(function(){
@@ -19231,6 +19417,8 @@ $('#dashboardEditHeaderMenu').on('click', '.langSelectorVisibility', function ()
                     $(document).on('click', '.widgetCtxMenu .advancedOptionsRow', function () 
 					{
                         gisTargetCenterMapDivRefM = null
+                        snapSourcesInitEditRow(null, null, null); // patches-echarts F36
+                        chartLibraryInitEditRow(null, null); // patches-echarts: hide until this widget's params are loaded
                         //var name_widget_m = $(this).parents('li').attr('id');
 						var name_widget_m = $(this).parents('div.widgetCtxMenu').attr('data-widgetName');
                         //var widgetId = $(this).parents('li').attr('data-widgetId');
@@ -19370,9 +19558,11 @@ $('#dashboardEditHeaderMenu').on('click', '.langSelectorVisibility', function ()
                                 }
                                 var paramsRaw = data['param_w'];
                                 var styleParamsRaw = data['styleParameters'];
+                                chartLibraryInitEditRow(widgetTypeM, styleParamsRaw); // patches-echarts
                                 var serviceUri = data['serviceUri'];
                                 var viewMode = data['viewMode'];
                                 var rowParams = data['rowParams'];
+                                snapSourcesInitEditRow(widgetTypeM, rowParams, data['param_w']); // patches-echarts F36
                                 var code = data['code'];
                                 var connections = data['connections'];
                                 
@@ -35347,6 +35537,10 @@ $('#dashboardEditHeaderMenu').on('click', '.langSelectorVisibility', function ()
                                         newFormRow.append(newInnerDiv);
                                         if (styleParameters.aggregationFlag != null) {
                                             newSelect.val(styleParameters.aggregationFlag);
+                                        } else {
+                                            // patches-echarts: no saved value = the widget asks for raw data (&aggregation=no), so show "No".
+                                            // Before, the form showed "Yes" and any More options save turned hourly aggregation on.
+                                            newSelect.val('no');
                                         }
                                         $("#specificParamsM").append(newFormRow);
                                         newLabel.show();
@@ -40336,6 +40530,7 @@ $('#dashboardEditHeaderMenu').on('click', '.langSelectorVisibility', function ()
                      //   $('#delWidgetRunningIcon').hide();
                      //   $('#delWidgetOkMsg').show();
                         $('#' + widgetName + '_widgetCtxMenu').remove();
+                        if (window.SnapChart) { SnapChart.disposeIn($('li[id=' + $('#widgetToDelNameHidden').val() + ']')[0]); } // patches-echarts: free ECharts/Highcharts instances
                         gridster.remove_widget($('li[id=' + $('#widgetToDelNameHidden').val() + ']'));
 
                         setTimeout(function(){

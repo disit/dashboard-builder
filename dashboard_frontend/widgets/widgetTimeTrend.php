@@ -119,7 +119,7 @@
 											if (series_data[i].date){
 												localDteTimeAdj = series_data[i].date;
 											}
-											chartRef.series[0].addPoint([localDteTimeAdj, parseFloat(series_data[i].value)], true);
+											ttAddPoint([localDteTimeAdj, parseFloat(series_data[i].value)]); // patches-echarts: was chartRef.series[0].addPoint(..., true)
 									}
 									/////////-TEST CONTENT
 								}
@@ -227,9 +227,12 @@
         $(document).on('resizeHighchart_' + widgetName, function(event) 
         {
             showHeader = event.showHeader;
-            $('#<?= str_replace('.', '_', str_replace('-', '_', $_REQUEST['name_w'])) ?>_chartContainer').highcharts().reflow();
+            SnapChart.resize('#<?= str_replace('.', '_', str_replace('-', '_', $_REQUEST['name_w'])) ?>_chartContainer'); // patches-echarts: was .highcharts().reflow()
         });
         
+        // --- patches-echarts (Phase 3): chart library. Widget choice = styleParameters.chartLibrary, else the platform default.
+        var chartLibraryDefault = "<?= (isset($chartLibraryDefault) && $chartLibraryDefault === 'echarts') ? 'echarts' : 'highcharts' ?>";
+        // --- end patches-echarts ---
         //Definizioni di funzione specifiche del widget
         function compareSeriesData(a, b)
         {
@@ -915,6 +918,8 @@
                     }
                   
                     //Disegno del diagramma
+                    // patches-echarts: Highcharts code unchanged, drawn only when the widget uses Highcharts
+                    ttDrawChart('isAlive', seriesName, myZonesArray, function () {
                     chartRef = Highcharts.chart('<?= str_replace('.', '_', str_replace('-', '_', $_REQUEST['name_w'])) ?>_chartContainer', {
                         credits: {
                             enabled: false
@@ -1118,11 +1123,14 @@
                             }]
                    
                     });
+                    });  // patches-echarts: end of the Highcharts draw function
                 } 
                 else 
                 {
                     //Disegno del diagramma
                 //    $('#<?= str_replace('.', '_', str_replace('-', '_', $_REQUEST['name_w'])) ?>_chartContainer').highcharts({
+                    // patches-echarts: Highcharts code unchanged, drawn only when the widget uses Highcharts
+                    ttDrawChart('trend', seriesName, null, function () {
                     chartRef = Highcharts.chart('<?= str_replace('.', '_', str_replace('-', '_', $_REQUEST['name_w'])) ?>_chartContainer', {
                         credits: {
                             enabled: false
@@ -1359,6 +1367,7 @@
                                 }
                             }]
                     });
+                    });  // patches-echarts: end of the Highcharts draw function
                 }
             }
             else
@@ -1375,6 +1384,293 @@
 
         }
         
+        // --- patches-echarts (Phase 3): Highcharts or ECharts, chosen per widget ---
+        function ttChartLibrary() {
+            return SnapChart.resolveLibrary(styleParameters ? styleParameters.chartLibrary : null, chartLibraryDefault, true);
+        }
+
+        // Live point for both libraries (was chartRef.series[0].addPoint(point, true)).
+        function ttAddPoint(point) {
+            if (chartRef && chartRef.series) {
+                chartRef.series[0].addPoint(point, true);
+            } else {
+                SnapChart.appendPoint('#<?= str_replace('.', '_', str_replace('-', '_', $_REQUEST['name_w'])) ?>_chartContainer', 0, point);
+            }
+        }
+
+        function ttAreaFill(color) {
+            return new echarts.graphic.LinearGradient(0, 0, 0, 1, [
+                {offset: 0, color: SnapChart.colorWithOpacity(color, 0.75)},
+                {offset: 1, color: SnapChart.colorWithOpacity(color, 0.25)}
+            ]);
+        }
+
+        // Highcharts plotLines (thresholds) -> ECharts markLine on the y axis.
+        function ttThresholdMarkLine() {
+            var container = typeof document !== 'undefined' && document.getElementById(widgetName + '_chartContainer');
+            var labelColor = container && typeof window.getComputedStyle === 'function' ?
+                window.getComputedStyle(container).getPropertyValue('--snap-chart-threshold-label-color').trim() : '';
+            var data = [];
+            for (var i = 0; i < (plotLinesArray || []).length; i++) {
+                var p = plotLinesArray[i];
+                if (!p || isNaN(parseFloat(p.value))) {
+                    continue;
+                }
+                data.push({
+                    yAxis: parseFloat(p.value),
+                    lineStyle: {color: p.color, type: [4, 3], width: p.width || 1},
+                    label: {show: !!(p.label && p.label.text), formatter: p.label ? String(p.label.text) : '',
+                            position: (p.label && p.label.y) ? 'insideStartBottom' : 'insideStartTop',
+                            distance: [10, (p.label && p.label.y) ? 2 : 1],  // F18: like Highcharts (x 10, above / below the line)
+                            color: labelColor || '#000000', fontFamily: '"Lucida Grande", "Lucida Sans Unicode", Arial, Helvetica, sans-serif', fontSize: 12}
+                });
+            }
+            return data.length ? {silent: true, symbol: 'none', data: data} : null;
+        }
+
+        // Highcharts zones on the x axis (isAlive) -> piecewise visualMap on dimension 0.
+        function ttZonesVisualMap(zones) {
+            var pieces = [], prev = null;
+            for (var i = 0; i < (zones || []).length; i++) {
+                var z = zones[i];
+                if (!z) {
+                    continue;
+                }
+                var piece = {color: z.color || chartColor};
+                if (prev !== null) {
+                    piece.gte = prev;
+                }
+                if (z.value !== undefined && z.value !== null) {
+                    piece.lt = z.value;
+                    prev = z.value;
+                }
+                pieces.push(piece);
+            }
+            return pieces.length ? {type: 'piecewise', show: false, dimension: 0, seriesIndex: 0, pieces: pieces} : null;
+        }
+
+        // Round step (1, 2, 2.5, 5 x 10^n) >= x, like the Highcharts tick interval.
+        function ttNiceStep(x) {
+            if (!(x > 0)) {
+                return 1;
+            }
+            var e = Math.pow(10, Math.floor(Math.log(x) / Math.LN10));
+            var f = x / e;
+            return (f <= 1 ? 1 : f <= 2 ? 2 : f <= 2.5 ? 2.5 : f <= 5 ? 5 : 10) * e;
+        }
+
+        // Highcharts yAxis min: minValue, max: maxValue with startOnTick/endOnTick (tickPixelInterval 72);
+        // equal min and max -> +-0.5 like Highcharts.
+        function ttYRange(lo, hi, plotHeight) {
+            lo = parseFloat(lo);
+            hi = parseFloat(hi);
+            if (!isFinite(lo) || !isFinite(hi)) {
+                return null;
+            }
+            if (hi <= lo) {
+                return {min: lo - 0.5, max: lo + 0.5};
+            }
+            var intervals = Math.max(1, Math.round((plotHeight || 100) / 72));
+            var step = ttNiceStep((hi - lo) / intervals);
+            return {min: Math.floor(lo / step + 1e-9) * step, max: Math.ceil(hi / step - 1e-9) * step, interval: step};
+        }
+
+        function ttExecute(param) {
+            try {
+                execute_<?= $_REQUEST['name_w'] ?>(param);
+            } catch (e) {
+                console.log("Error in JS function from time zoom on " + widgetName);
+            }
+        }
+
+        // ECharts options built from the same data as Highcharts (seriesData, plotLinesArray, titleUdm, colours, styleParameters).
+        function ttBuildEChartsOptions(kind, seriesName, zones, height) {
+            var option = SnapChart.echartsBaseOptions({fontFamily: 'Montserrat'});
+            var labelStyle = {fontFamily: 'Montserrat', color: chartLabelsFontColor || '#666666', fontSize: parseFloat(fontSize) || 12};
+            var stepLeft = (styleParameters != null && styleParameters.ttStepLineM != null && styleParameters.ttStepLineM == "left");
+            var udmText = (titleUdm && titleUdm.text) ? String(titleUdm.text) : '';
+            option.useUTC = true;  // Highcharts default (time.useUTC): the widget already shifts the timestamps
+            option.grid = {left: 10, right: 20, top: udmText ? 30 : 20, bottom: 10, containLabel: true,
+                           snapHcPlot: true};  // F13: plot height like Highcharts
+            option.xAxis = {
+                type: 'time',
+                snapHc: {units: unitsWidget},  // F7: ticks like Highcharts (with the widget's Highcharts units)
+                axisLine: {show: true, lineStyle: {color: chartAxesColor || '#ccd6eb'}},
+                splitLine: {show: false},
+                // Highcharts dateTimeLabelFormats: day '%e. %b', month "%b '%y", hour/minute '%H:%M'
+                axisLabel: Object.assign({hideOverlap: true, snapKeepFontSize: true, formatter: {
+                    year: '{yyyy}', month: "{MMM} '{yy}", day: '{d}. {MMM}', hour: '{HH}:{mm}',
+                    minute: '{HH}:{mm}', second: '{HH}:{mm}:{ss}', millisecond: '{HH}:{mm}:{ss}.{SSS}'}}, labelStyle)
+            };
+            option.yAxis = {
+                type: 'value',
+                scale: true,
+                name: udmText,
+                nameLocation: 'end',
+                nameTextStyle: {fontFamily: '"Lucida Grande", "Lucida Sans Unicode", Arial, Helvetica, sans-serif', fontSize: 12,
+                                color: '#666666', align: 'left', verticalAlign: 'middle',
+                                padding: [0, 0, 6, (styleParameters && !isNaN(parseFloat(styleParameters.xOffsetUdm))) ? parseFloat(styleParameters.xOffsetUdm) : 25]},  // F18
+                nameGap: 0,  // F18: unit title like Highcharts
+                axisLine: {show: true, lineStyle: {color: chartAxesColor || '#ccd6eb'}},
+                splitLine: {lineStyle: {color: gridLineColor || '#e6e6e6'}},
+                axisLabel: Object.assign({}, labelStyle)
+            };
+            var yr = ttYRange(minValue, maxValue, (height || 140) - 45);
+            if (yr) {
+                option.yAxis.scale = false;
+                option.yAxis.min = yr.min;
+                option.yAxis.max = yr.max;
+                if (yr.interval) {
+                    option.yAxis.interval = yr.interval;
+                }
+            }
+            if (kind !== 'isAlive' && isFinite(parseFloat(minValue)) && isFinite(parseFloat(maxValue))) {
+                option.yAxis.snapHc = {min: parseFloat(minValue), max: parseFloat(maxValue), labelFontSize: parseFloat(fontSize) || 11};  // F3
+            }
+            if (kind === 'isAlive') {
+                option.yAxis.scale = false;
+                option.yAxis.min = minValue;
+                option.yAxis.max = 8;
+                option.yAxis.interval = 2;
+                option.yAxis.axisLabel.formatter = function (v) {
+                    return ({2: "Time out", 4: "Error", 6: "Token not found", 8: "Ok"})[v] || '';
+                };
+            }
+            var series = {
+                type: 'line',
+                name: seriesName,
+                snapHcMarker: {index: 0, kind: 'area'},  // F4
+                data: (seriesData || []).slice(),
+                smooth: !stepLeft,  // areaspline
+                step: stepLeft ? 'end' : false,  // F17: Highcharts step 'left' = ECharts 'end'
+                showSymbol: false,
+                symbol: 'circle',
+                symbolSize: 6,
+                lineStyle: {color: chartColor, width: 2},
+                itemStyle: {color: chartColor},
+                areaStyle: {color: ttAreaFill(chartColor), opacity: 1}  // F25: gradient as is, like Highcharts fillColor
+            };
+            var marks = ttThresholdMarkLine();
+            if (marks) {
+                series.markLine = marks;
+            }
+            var vm = (kind === 'isAlive') ? ttZonesVisualMap(zones) : null;
+            if (vm) {
+                option.visualMap = vm;
+                delete series.lineStyle.color;
+                delete series.itemStyle;
+                series.areaStyle = {opacity: 0.5};
+            }
+            option.series = [series];
+
+            option.tooltip.snapHcTip = {hcFont: true};  // F41
+            option.tooltip.trigger = 'axis';
+            option.tooltip.snapHcNearest = true;  // F42
+            option.tooltip.formatter = function (params) {
+                var p = Array.isArray(params) ? params[0] : params;
+                if (!p) {
+                    return '';
+                }
+                var ts = Array.isArray(p.value) ? p.value[0] : p.axisValue;
+                var v = Array.isArray(p.value) ? p.value[1] : p.value;
+                return '<span style="font-size: 10px">' + echarts.time.format(ts, '{eeee}, {d} {MMM} {yyyy}, {HH}:{mm}:{ss}', true) + '</span><br/>' +
+                       '<span style="color:' + p.color + '">\u25CF</span> ' + seriesName + ': <b>' + v + '</b><br/>';
+            };
+
+            // zoomType: 'x' -> drag to zoom (toolbox dataZoom, selection mode switched on after creation); restore = reset zoom
+            option.toolbox = {right: 5, top: 0, itemSize: 12, feature: {
+                dataZoom: {yAxisIndex: 'none', filterMode: 'none', title: {zoom: 'Zoom', back: 'Back'}},  // keep the line across the zoom edges, like Highcharts
+                restore: {title: 'Reset zoom'}
+            }};
+            if (styleParameters != null && styleParameters.exportM != null && styleParameters.exportM == "enabled") {
+                option.toolbox.snapHcExport = true;  // F34: export menu like Highcharts
+                option.toolbox.right = 40;
+            }
+            return option;
+        }
+
+        // Context menu restyle (SnapChart.ctxMenuRestyle).
+        function ttRestyle(chart, change) {
+            if (!change) {
+                return;
+            }
+            if (change.chartColor) {
+                chartColor = change.chartColor;
+                if (!chart.getOption().visualMap || !chart.getOption().visualMap.length) {
+                    chart.setOption({series: [{lineStyle: {color: chartColor}, itemStyle: {color: chartColor}, areaStyle: {color: ttAreaFill(chartColor)}}]});
+                }
+            }
+            if (change.chartLabelsColor) {
+                chart.setOption({xAxis: {axisLabel: {color: change.chartLabelsColor}}, yAxis: {axisLabel: {color: change.chartLabelsColor}, nameTextStyle: {color: change.chartLabelsColor}}});
+            }
+            if (change.chartAxesColor) {
+                chart.setOption({xAxis: {axisLine: {lineStyle: {color: change.chartAxesColor}}}, yAxis: {axisLine: {lineStyle: {color: change.chartAxesColor}}}});
+            }
+            if (change.chartPlaneColor) {
+                chart.setOption({yAxis: {splitLine: {lineStyle: {color: change.chartPlaneColor}}}});
+            }
+        }
+
+        // Dispatcher: drawHighcharts is the original Highcharts code, run only when the widget uses Highcharts.
+        function ttDrawChart(kind, seriesName, zones, drawHighcharts) {
+            var lib = ttChartLibrary();
+            var containerSel = '#<?= str_replace('.', '_', str_replace('-', '_', $_REQUEST['name_w'])) ?>_chartContainer';
+            if (lib === 'echarts') {
+                chartRef = null;
+                var handle = SnapChart.create('echarts', containerSel, ttBuildEChartsOptions(kind, seriesName, zones, $(containerSel).height()));
+                if (!handle) {
+                    return;
+                }
+                var chart = handle.chart;
+                chart.dispatchAction({type: 'takeGlobalCursor', key: 'dataZoomSelect', dataZoomSelectActive: true});
+                // zoom (Highcharts chart.events.selection): same param for the CSBL code
+                chart.on('datazoom', function () {
+                    var ext = chart.getModel().getComponent('xAxis', 0).axis.scale.getExtent();
+                    minX = ext[0];
+                    maxX = ext[1];
+                    if (code) {
+                        execute_<?= $_REQUEST['name_w'] ?>({"t1": minX, "t2": maxX, "sUri": getServiceUri(rowParameters), "metricName": seriesName});
+                    }
+                });
+                // reset zoom (Highcharts xAxis.events.setExtremes without min/max)
+                chart.on('restore', function () {
+                    var hd = SnapChart.getHandle(containerSel);  // F31: the chart's data incl. points added later
+                    var d = (hd && hd.data && hd.data[0]) || seriesData || [];
+                    ttExecute({"event": "reset zoom", "t1": d.length ? d[0][0] : null, "t2": d.length ? d[d.length - 1][0] : null,
+                               "sUri": getServiceUri(rowParameters), "metricName": metricName});
+                    chart.dispatchAction({type: 'takeGlobalCursor', key: 'dataZoomSelect', dataZoomSelectActive: true});
+                });
+                // point click (plotOptions.series.point.events.click): the nearest point to a plain click, like Highcharts'
+                // hovered point (ECharts' own series click is swallowed by the drag-to-zoom cursor)
+                SnapChart.onPointClick(chart, function (p) {
+                    if (!Array.isArray(p.value)) {
+                        return;
+                    }
+                    selectedX = p.value[0];
+                    if (code) {
+                        execute_<?= $_REQUEST['name_w'] ?>({"t1": p.value[0], "t2": p.value[0], "sUri": getServiceUri(rowParameters), "metricName": p.seriesName});
+                    }
+                });
+                $(containerSel).off('snapChartRestyle').on('snapChartRestyle', function (e, change) {
+                    ttRestyle(chart, change);
+                });
+                // like chart.events.load in Highcharts: lets the context menu bind its pickers
+                $("#<?= str_replace('.', '_', str_replace('-', '_', $_REQUEST['name_w'])) ?>_chartColorMenuItem").trigger('chartCreated');
+                $("#<?= str_replace('.', '_', str_replace('-', '_', $_REQUEST['name_w'])) ?>_chartPlaneColorMenuItem").trigger('chartCreated');
+                $("#<?= str_replace('.', '_', str_replace('-', '_', $_REQUEST['name_w'])) ?>_chartLabelsColorMenuItem").trigger('chartCreated');
+                $("#<?= str_replace('.', '_', str_replace('-', '_', $_REQUEST['name_w'])) ?>_chartAxesColorMenuItem").trigger('chartCreated');
+            } else if (lib === 'highcharts') {
+                if (window.echarts && echarts.getInstanceByDom($(containerSel)[0])) {
+                    SnapChart.dispose(containerSel);
+                }
+                $(containerSel).off('snapChartRestyle');
+                drawHighcharts();
+            } else {
+                SnapChart.showNotAvailable(containerSel);
+            }
+        }
+        // --- end patches-echarts ---
+
         function convertDataFromSmToDm(originalData, field, udmFromUserOptions)
         {
             var singleOriginalData, singleData, convertedDate = null;
@@ -1790,12 +2086,7 @@
 
             }
 
-            if (typeof $.fn.highcharts === "function") {
-                var resizedChart = $("#" + widgetName + "_chartContainer").highcharts();
-                if (resizedChart) {
-                    resizedChart.reflow();
-                }
-            }
+            SnapChart.resize("#" + widgetName + "_chartContainer"); // patches-echarts: was $(...).highcharts().reflow() when present
         }
 
         function setSelectedDateTime(value) {
@@ -1903,12 +2194,7 @@
                 typeof window.WidgetDateTimePopover === "undefined") {
                 content.removeClass("widgetDateTimeToolbarContent");
                 overlayHost.hide();
-                if (typeof $.fn.highcharts === "function") {
-                    chart = $("#" + widgetName + "_chartContainer").highcharts();
-                    if (chart) {
-                        chart.reflow();
-                    }
-                }
+                SnapChart.resize("#" + widgetName + "_chartContainer"); // patches-echarts: was $(...).highcharts().reflow() when present
                 return;
             }
 
@@ -1950,12 +2236,7 @@
                 content.removeClass("widgetDateTimeToolbarContent");
             }
 
-            if (typeof $.fn.highcharts === "function") {
-                chart = $("#" + widgetName + "_chartContainer").highcharts();
-                if (chart) {
-                    chart.reflow();
-                }
-            }
+            SnapChart.resize("#" + widgetName + "_chartContainer"); // patches-echarts: was $(...).highcharts().reflow() when present
         }
 
         function getUpperTimeLimit(hours) {
@@ -3275,7 +3556,7 @@
                                 var offset = momentDateTime.utcOffset();
                                 var localDteTimeAdj = momentDateTime.tz(localTimeZone).valueOf() + 60000 * offset;
 
-                                chartRef.series[0].addPoint([localDteTimeAdj, newValue], true);
+                                ttAddPoint([localDteTimeAdj, newValue]); // patches-echarts: was chartRef.series[0].addPoint(..., true)
 
                             }
                             break;
@@ -3355,7 +3636,7 @@
 
                 $("#<?= str_replace('.', '_', str_replace('-', '_', $_REQUEST['name_w'])) ?>").on('customResizeEvent', function(event){
                     resizeWidget();
-                    $('#<?= str_replace('.', '_', str_replace('-', '_', $_REQUEST['name_w'])) ?>_chartContainer').highcharts().reflow();
+                    SnapChart.resize('#<?= str_replace('.', '_', str_replace('-', '_', $_REQUEST['name_w'])) ?>_chartContainer'); // patches-echarts: was .highcharts().reflow()
                 });
 
                 $("#<?= str_replace('.', '_', str_replace('-', '_', $_REQUEST['name_w'])) ?>").off('updateFrequency');

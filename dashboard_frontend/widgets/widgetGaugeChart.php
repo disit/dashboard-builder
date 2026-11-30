@@ -44,6 +44,9 @@
         var metricName = "<?= escapeForJS($_REQUEST['id_metric']) ?>";
         var elToEmpty = $("#<?= str_replace('.', '_', str_replace('-', '_', $_REQUEST['name_w'])) ?>_chartContainer");
         var wsRetryActive, wsRetryTime = null;
+        // --- patches-echarts (Phase 2): chart library. Widget choice = styleParameters.chartLibrary, else the platform default.
+        var chartLibraryDefault = "<?= (isset($chartLibraryDefault) && $chartLibraryDefault === 'echarts') ? 'echarts' : 'highcharts' ?>";
+        // --- end patches-echarts ---
         var pattern = /Percentuale\//;
         var thresholdObject = null;
         var embedWidget = <?= $_REQUEST['embedWidget']=='true'?'true':'false' ?>;
@@ -117,9 +120,191 @@
         $(document).on('resizeHighchart_' + widgetName, function(event) 
         {
             showHeader = event.showHeader;
-            $('#<?= str_replace('.', '_', str_replace('-', '_', $_REQUEST['name_w'])) ?>_chartContainer').highcharts().reflow();
+            SnapChart.resize('#<?= str_replace('.', '_', str_replace('-', '_', $_REQUEST['name_w'])) ?>_chartContainer'); // patches-echarts: was .highcharts().reflow()
         });
         
+        // --- patches-echarts (Phase 2): Highcharts or ECharts, chosen per widget ---
+        function gaugeChartLibrary() {
+            return SnapChart.resolveLibrary(styleParameters ? styleParameters.chartLibrary : null, chartLibraryDefault, true);
+        }
+
+        // Threshold plotBands -> ECharts axisLine colour stops (0..1). Later band wins, gaps transparent.
+        function gaugeBandStops(min, max, bands) {
+            var span = max - min;
+            if (!(span > 0)) {
+                return [[1, 'rgba(0,0,0,0)']];
+            }
+            var list = [], edges = [0, 1], i;
+            for (i = 0; i < (bands || []).length; i++) {
+                var b = bands[i];
+                if (!b) {
+                    continue;
+                }
+                var a = Math.max(0, Math.min(1, (parseFloat(b.from) - min) / span));
+                var z = Math.max(0, Math.min(1, (parseFloat(b.to) - min) / span));
+                if (isNaN(a) || isNaN(z) || z <= a) {
+                    continue;
+                }
+                list.push({from: a, to: z, color: b.color});
+                edges.push(a, z);
+            }
+            edges.sort(function (x, y) { return x - y; });
+            var stops = [];
+            for (i = 1; i < edges.length; i++) {
+                if (edges[i] <= edges[i - 1]) {
+                    continue;
+                }
+                var mid = (edges[i] + edges[i - 1]) / 2, color = 'rgba(0,0,0,0)';
+                for (var j = 0; j < list.length; j++) {
+                    if (list[j].from <= mid && mid <= list[j].to) {
+                        color = list[j].color;
+                    }
+                }
+                if (stops.length && stops[stops.length - 1][1] === color) {
+                    stops[stops.length - 1][0] = edges[i];
+                } else {
+                    stops.push([edges[i], color]);
+                }
+            }
+            return stops.length ? stops : [[1, 'rgba(0,0,0,0)']];
+        }
+
+        function gaugeFill(color) {
+            return new echarts.graphic.LinearGradient(0, 0, 0, 1, [
+                {offset: 0, color: SnapChart.colorWithOpacity(color, 1)},
+                {offset: 1, color: SnapChart.colorWithOpacity(color, 0.15)}
+            ]);
+        }
+
+        // Threshold legend (Highcharts labels.items HTML) -> plain text lines, same text and colours.
+        function gaugeThresholdLegend() {
+            if (!(labelsObj && labelsObj.items && labelsObj.items.length && labelsObj.items[0].html) || typeof $ !== 'function') {
+                return null;
+            }
+            var children = [], y = 0;
+            $('<div>' + labelsObj.items[0].html + '</div>').children('div').each(function () {
+                var size = parseFloat(this.style.fontSize) || 10;
+                children.push({type: 'text', x: 0, y: y, silent: true,
+                               style: {text: $(this).text(), fill: this.style.color || '#000000', font: size + 'px "Lucida Grande", "Lucida Sans Unicode", Arial, Helvetica, sans-serif'}});
+                y += size * 1.2;  // F10: Highcharts line height
+            });
+            return children.length ? {type: 'group', left: 0, top: 14, children: children} : null;  // F10: like Highcharts labels.items
+        }
+
+        // F21: min/max labels like Highcharts: text centred at radius - 12 px (labels.distance), baseline 12 px
+        // (labels.y) below the centre line; 11 px Montserrat, line 14 px (fontMetrics: baseline 11 px below the top).
+        function gaugeHcScaleLabels(cx, cy, r, min, max) {
+            var text = function (v) {  // Highcharts defaultLabelFormatter: thousands separated by a space from 10000
+                var s = String(v);
+                return Math.abs(v) >= 10000 ? s.replace(/^(-?\d+)/, function (n) { return n.replace(/\B(?=(\d{3})+$)/g, ' '); }) : s;
+            };
+            return [min, max].map(function (v, i) {
+                return {type: 'text', id: 'snapHcGaugeLabel' + i, silent: true, z: 5, x: cx + (i ? 1 : -1) * (r - 12), y: cy + 12 - 10,
+                        style: {text: text(v), fill: chartLabelsFontColor || '#666666', font: '11px Montserrat', align: 'center', verticalAlign: 'top', lineHeight: 14}};
+            });
+        }
+
+        // ECharts options from the same values as Highcharts (shownValue, minGauge, maxGauge, chartColor, udm, yObj.plotBands).
+        function buildEChartsOptions(width, height) {
+            var option = SnapChart.echartsBaseOptions({fontFamily: 'Montserrat'});
+            var min = parseFloat(minGauge), max = parseFloat(maxGauge);
+            if (isNaN(min)) { min = 0; }
+            if (isNaN(max) || max <= min) { max = min + 1; }
+            width = width || 232;
+            height = height || 207;
+            // Highcharts pane: half circle -90..90, centre at 50%/85%, band from 60% to 100% of the radius
+            var cx = width / 2, cy = 10 + 0.85 * (height - 25);  // F10: Highcharts plot area, centre 50%/85%
+            var r = Math.max(20, Math.min(width - 20, height - 25) / 2);  // F10: pane size 100%
+            var band = 0.4 * r;
+            var valueSize = parseFloat(fontSize) || 24;
+            var unitSize = Math.floor(valueSize - valueSize * 0.5);
+            option.tooltip.trigger = 'item';
+            option.tooltip.snapHcTip = {hcFont: true, color: '#999999'};  // F41
+            option.tooltip.formatter = function () {
+                return '<div>Last Date and Time: ' + dateTime + '</div>';
+            };
+            option.series = [
+                {   // pane background: white arc with a grey border
+                    type: 'pie', silent: true, z: 0, center: [cx, cy], radius: [r - band, r], startAngle: 180, endAngle: 0,
+                    label: {show: false}, labelLine: {show: false}, tooltip: {show: false}, emphasis: {disabled: true},
+                    data: [{value: 1, itemStyle: {color: '#FFFFFF', borderColor: '#CCCCCC', borderWidth: 1}}]
+                },
+                {
+                    type: 'gauge', z: 3, emphasis: {disabled: true}, center: [cx, cy], radius: r, startAngle: 180, endAngle: 0,
+                    min: min, max: max, splitNumber: 1,  // tickPositioner: [min, max]
+                    progress: {show: true, width: band, itemStyle: {color: gaugeFill(chartColor)}},
+                    axisLine: {show: false, lineStyle: {width: band}},
+                    splitLine: {show: false}, axisTick: {show: false}, pointer: {show: false}, anchor: {show: false},
+                    axisLabel: {show: false, distance: -band * 0.3, padding: [35, 0, 0, 0], color: chartLabelsFontColor || '#666666',  // F10
+                                fontFamily: 'Montserrat', fontSize: 11},  // F21: drawn as graphic texts (gaugeHcScaleLabels)
+                    title: {show: false},
+                    detail: {offsetCenter: [0, -(1.555 * valueSize - 7.5)], valueAnimation: false,  // F10: like Highcharts
+                             formatter: function (v) { return '{v|' + v + '}{u| ' + (udm === null || udm === undefined ? '' : udm) + '}'; },
+                             rich: {v: {fontSize: valueSize, fontFamily: 'Montserrat', color: '#000000'},
+                                    u: {fontSize: unitSize, fontFamily: 'Montserrat', color: '#000000', padding: [Math.round(unitSize * 0.6), 0, 0, 0]}}},
+                    data: [{value: shownValue}]
+                }
+            ];
+            var bands = (yObj && yObj.plotBands) ? yObj.plotBands : null;
+            if (bands && bands.length) {
+                // threshold bands: thin ring outside the gauge (plotBands innerRadius 100%, outerRadius 105%)
+                option.series.push({
+                    type: 'gauge', z: 2, silent: true, emphasis: {disabled: true}, center: [cx, cy], radius: r * 1.05, startAngle: 180, endAngle: 0, min: min, max: max,
+                    axisLine: {lineStyle: {width: r * 0.05, color: gaugeBandStops(min, max, bands)}},
+                    splitLine: {show: false}, axisTick: {show: false}, axisLabel: {show: false}, pointer: {show: false},
+                    anchor: {show: false}, title: {show: false}, detail: {show: false}, tooltip: {show: false}, data: []
+                });
+            }
+            var legend = gaugeThresholdLegend();
+            if (legend) {
+                option.graphic = [legend];
+            }
+            option.graphic = (option.graphic || []).concat(gaugeHcScaleLabels(cx, cy, r, min, max));  // F21
+            return option;
+        }
+
+        // Context menu restyle (SnapChart.ctxMenuRestyle): chart colour = the fill; labels colour.
+        function gaugeRestyle(chart, change) {
+            if (!change) {
+                return;
+            }
+            if (change.chartColor) {
+                chartColor = change.chartColor;
+                chart.setOption({series: [{}, {progress: {itemStyle: {color: gaugeFill(change.chartColor)}}}]});
+            }
+            if (change.chartLabelsColor) {
+                chart.setOption({series: [{}, {axisLabel: {color: change.chartLabelsColor}}],
+                                 graphic: [{id: 'snapHcGaugeLabel0', style: {fill: change.chartLabelsColor}}, {id: 'snapHcGaugeLabel1', style: {fill: change.chartLabelsColor}}]});  // F21
+            }
+        }
+
+        // Dispatcher: drawHighcharts is the original Highcharts code, run only when the widget uses Highcharts.
+        function gaugeDrawChart(drawHighcharts) {
+            var lib = gaugeChartLibrary();
+            var containerSel = '#<?= str_replace('.', '_', str_replace('-', '_', $_REQUEST['name_w'])) ?>_chartContainer';
+            if (lib === 'echarts') {
+                chart = null;
+                var box = $(containerSel);
+                var handle = SnapChart.create('echarts', containerSel, buildEChartsOptions(box.width(), box.height()));
+                if (handle) {
+                    box.off('snapChartRestyle').on('snapChartRestyle', function (e, change) {
+                        gaugeRestyle(handle.chart, change);
+                    });
+                    // like chart.events.load in Highcharts: lets the context menu bind its colour picker
+                    $('#<?= str_replace('.', '_', str_replace('-', '_', $_REQUEST['name_w'])) ?>_chartColorMenuItem').trigger('chartCreated');
+                }
+            } else if (lib === 'highcharts') {
+                if (window.echarts && echarts.getInstanceByDom($(containerSel)[0])) {
+                    SnapChart.dispose(containerSel);
+                }
+                $(containerSel).off('snapChartRestyle');
+                drawHighcharts();
+            } else {
+                SnapChart.showNotAvailable(containerSel);
+            }
+        }
+        // --- end patches-echarts ---
+
         //Definizioni di funzione specifiche del widget
         function populateWidget()
         {
@@ -409,8 +594,8 @@
                                   y2: 1
                                 },
                                 stops: [
-                                  [0, Highcharts.Color(chartColor).setOpacity(1).get('rgba')],
-                                  [1, Highcharts.Color(chartColor).setOpacity(0.15).get('rgba')]
+                                  [0, (window.SnapChart && SnapChart.colorWithOpacity ? SnapChart.colorWithOpacity(chartColor, 1) : Highcharts.Color(chartColor).setOpacity(1).get('rgba'))],  // patches-echarts
+                                  [1, (window.SnapChart && SnapChart.colorWithOpacity ? SnapChart.colorWithOpacity(chartColor, 0.15) : Highcharts.Color(chartColor).setOpacity(0.15).get('rgba'))]
                                 ]}]
                            ],
                            lineWidth: 0,
@@ -685,7 +870,7 @@
                             data: [shownValue],
                             dataLabels: {
                                 format: '<div style="text-align:center;"><span style="font-size:' + dataLabelFontSize + 'px;color:' +
-                                    ((Highcharts.theme && Highcharts.theme.contrastTextColor) || 'black') + '; font-family: \'Montserrat\'">{y}</span>' +
+                                    ((window.Highcharts && Highcharts.theme && Highcharts.theme.contrastTextColor) || 'black') + '; font-family: \'Montserrat\'">{y}</span>' +
                                        '<span style="font-size:' + dataLabelUdmFontSize + 'px;color:black; display:inline; font-family: \'Montserrat\'"> ' + udm + '</span></div>'
                             }
                         }];
@@ -731,6 +916,8 @@
                             $("#<?= str_replace('.', '_', str_replace('-', '_', $_REQUEST['name_w'])) ?>_chartContainer").show();
                             
                             //Disegno del diagramma
+                            // patches-echarts: Highcharts code unchanged, drawn only when the widget uses Highcharts
+                            gaugeDrawChart(function () {
                             chart = Highcharts.chart('<?= str_replace('.', '_', str_replace('-', '_', $_REQUEST['name_w'])) ?>_chartContainer', Highcharts.merge(gaugeOptions, {
                                 yAxis: {
                                     min: minGauge,
@@ -758,6 +945,7 @@
                                     }
                                 }
                             }));
+                            });  // patches-echarts: end of the Highcharts draw function
                         }
                         
                     }
@@ -1478,7 +1666,7 @@
         
         $("#<?= str_replace('.', '_', str_replace('-', '_', $_REQUEST['name_w'])) ?>").on('customResizeEvent', function(event){
             resizeWidget();
-            $('#<?= str_replace('.', '_', str_replace('-', '_', $_REQUEST['name_w'])) ?>_chartContainer').highcharts().reflow();
+            SnapChart.resize('#<?= str_replace('.', '_', str_replace('-', '_', $_REQUEST['name_w'])) ?>_chartContainer'); // patches-echarts: was .highcharts().reflow()
         });
         
         $("#<?= str_replace('.', '_', str_replace('-', '_', $_REQUEST['name_w'])) ?>").off('updateFrequency');
@@ -1558,7 +1746,7 @@
                         //$('#<?= str_replace('.', '_', str_replace('-', '_', $_REQUEST['name_w'])) ?>_chartContainer').highcharts()
 
                         var newValue = msgObj.newValue;
-                        var point = $('#<?= str_replace('.', '_', str_replace('-', '_', $_REQUEST['name_w'])) ?>_chartContainer').highcharts().series[0].points[0];
+                        // patches-echarts: removed unused "var point = $(...).highcharts().series[0].points[0];"
                         //    point.update(newValue);
 
                         if (newValue.metricId != null) {

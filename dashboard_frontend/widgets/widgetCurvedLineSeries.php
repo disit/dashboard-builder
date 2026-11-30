@@ -52,6 +52,7 @@ var <?= $_REQUEST['name_w'] ?>_loaded = false;
         var hostFile = "<?= escapeForJS($_REQUEST['hostFile']) ?>";
         var widgetCodeFromDb = <?= json_encode($widgetCodeFromDb, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) ?>;
         var widgetName = "<?= $_REQUEST['name_w'] ?>";
+        var metricText = createMetricLabelTranslator(widgetName, <?= json_encode((int)($_REQUEST['id_dashboard'] ?? 0)) ?>);
     //    console.log("CurvedLineSeries: " + widgetName);
         var widgetContentColor = "<?= escapeForJS($_REQUEST['color_w']) ?>";
         var widgetHeaderColor = "<?= escapeForJS($_REQUEST['frame_color_w']) ?>";
@@ -96,20 +97,37 @@ var <?= $_REQUEST['name_w'] ?>_loaded = false;
                 'No Data Available in the Selected Time-Range for:'];
             var translator = typeof createWidgetTextTranslator === 'function' ? createWidgetTextTranslator(name, dashboardId) : null;
             if (translator && typeof widgetTranslationRegistration !== 'undefined') widgetTranslationRegistration.arm(name, dashboardId);
-            function format(message) {
+            function format(message, metrics) {
                 if (!translator) return message;
                 if (message === keys[0] || message === keys[1]) return translator.text(message);
-                return message.split(keys[2]).join(translator.text(keys[2]));
+                var parts = message.split(keys[2]);
+                for (var i = 1; i < parts.length; i++) {
+                    var entry = (metrics || []).find(function (metric) {
+                        return parts[i].indexOf(' ' + metric.name + '; ') === 0;
+                    });
+                    if (entry && typeof metricText !== 'undefined') {
+                        var label = metricText.label([entry.row], entry.name, true, true);
+                        parts[i] = ' ' + label + parts[i].slice(entry.name.length + 1);
+                    }
+                }
+                return parts.join(translator.text(keys[2]));
             }
-            return {show: function (message) {
+            return {show: function (message, metrics) {
                 var node = document.getElementById(name.replace(/[.\-]/g, '_') + '_noDataAlertText');
-                var source = String(message), rendered = format(source);
+                var source = String(message), rendered = format(source, metrics);
                 var revision = node ? node._s4cNoDataTextRevision = (node._s4cNoDataTextRevision || 0) + 1 : 0;
                 if (node) node.textContent = rendered;
                 if (!translator) return $.Deferred().resolve().promise();
+                function updateMessage() {
+                    if (!node || !node.isConnected || node._s4cNoDataTextRevision !== revision || node.textContent !== rendered) return;
+                    rendered = format(source, metrics);
+                    node.textContent = rendered;
+                }
+                if (metrics && typeof metricText !== 'undefined') {
+                    metricText.load(metrics.map(function (entry) { return entry.row; }), updateMessage);
+                }
                 return translator.load(keys).then(function (result) {
-                    if (result.detail === 'Ok' && result.enabled && node && node.isConnected &&
-                        node._s4cNoDataTextRevision === revision && node.textContent === rendered) node.textContent = format(source);
+                    if (result.detail === 'Ok' && result.enabled) updateMessage();
                 });
             }};
         }
@@ -140,6 +158,9 @@ var <?= $_REQUEST['name_w'] ?>_loaded = false;
             return fallbackCode;
         }
         var yAxisMin, yAxisMax, secondaryYAxisMin, secondaryYAxisMax = null;
+        // --- patches-echarts (Phase 4): chart library. Widget choice = styleParameters.chartLibrary, else the platform default.
+        var chartLibraryDefault = "<?= (isset($chartLibraryDefault) && $chartLibraryDefault === 'echarts') ? 'echarts' : 'highcharts' ?>";
+        // --- end patches-echarts ---
         var timeNavigationButtonClick = null;
         var fromCode = null;
         var <?= $_REQUEST['name_w'] ?>_clickExportState = false;
@@ -402,7 +423,7 @@ var <?= $_REQUEST['name_w'] ?>_loaded = false;
                        // var events = [];
                         //    var times = [];
                         events = JSON.parse(sessionStorage.getItem("events"));
-                        times = JSON.parse(sessionStorage.getItem("times"));
+                        times = (JSON.parse(sessionStorage.getItem("times")) || []);
                         for(var e in events){
                             //if(events[e].slice(0,20) == "CurvedLineSelectTime"){
                             if(events[e].includes("CurvedLineSelectTime")){
@@ -498,6 +519,9 @@ var <?= $_REQUEST['name_w'] ?>_loaded = false;
                 timeNavCount = 0;
                 set_time(event.datetime);
                 populateWidget(event.datetime);
+            }
+            if (event.event == 'set_time' && event.passedData != null && event.passedData.length === 0) {
+                return;  // U4: already redrawn above; before, passedData[0] below threw here
             }
             if(event.passedData != null && event.t1 == null && event.t2 == null){     //nuovi valori da mostrare da memorizzare nel sessionStorage
                 if(event.passedData[0].metricHighLevelType == 'Dynamic'){
@@ -844,7 +868,7 @@ var <?= $_REQUEST['name_w'] ?>_loaded = false;
         }
         
         
-        function labelsFormat()
+        function labelsFormat(plainText)
         {
             var format, test = null;
         
@@ -859,7 +883,7 @@ var <?= $_REQUEST['name_w'] ?>_loaded = false;
                     break;
                     
                 case "full":
-                    format = getMetricSeriesDisplayName(this.series, rowParameters) + ': ' + this.y;
+                    format = getMetricSeriesDisplayName(this.series, rowParameters, metricText, plainText) + ': ' + this.y;
                     break;
                     
                 default:
@@ -1513,7 +1537,7 @@ var <?= $_REQUEST['name_w'] ?>_loaded = false;
         function resizeWidget()
 	    {
             setWidgetLayout(hostFile, widgetName, widgetContentColor, widgetHeaderColor, widgetHeaderFontColor, showHeader, headerHeight, hasTimer);
-            $('#<?= $_REQUEST['name_w'] ?>_chartContainer').highcharts().reflow();
+            SnapChart.resize('#<?= $_REQUEST['name_w'] ?>_chartContainer'); // patches-echarts: was .highcharts().reflow()
 
             if (infoJson != "fromTracker" || fromGisExternalContent === true) {
                 var titleDiv = $('#<?= str_replace('.', '_', str_replace('-', '_', $_REQUEST['name_w'])) ?>_titleDiv');
@@ -1577,6 +1601,543 @@ var <?= $_REQUEST['name_w'] ?>_loaded = false;
             }
 
 	    }
+
+        // --- patches-echarts (Phase 4): Highcharts or ECharts, chosen per widget ---
+        function clsChartLibrary() {
+            return SnapChart.resolveLibrary(styleParameters ? styleParameters.chartLibrary : null, chartLibraryDefault, true);
+        }
+
+        // Tooltip formatter, shared by Highcharts and ECharts (unchanged code of the Highcharts tooltip.formatter).
+        var clsTooltipFormatter = function () {
+                                var field = this.series.name_w;
+                                var thresholdObject, desc, min, max, color, label, index, target, message,
+                                    valueSource = null;
+                                var rangeOnThisField = false;
+
+                                if ((thresholdsJson !== null) && (thresholdsJson !== undefined) && (thresholdsJson !== 'undefined') && ((metricNameFromDriver === "undefined") || (metricNameFromDriver === undefined) || (metricNameFromDriver === "null") || (metricNameFromDriver === null))) {
+                                    if (thresholdsJson.thresholdObject.firstAxis.desc === styleParameters.xAxisDataset) {
+                                        target = thresholdsJson.thresholdObject.firstAxis;
+                                        valueSource = this.y;
+                                    } else {
+                                        target = thresholdsJson.thresholdObject.secondAxis;
+                                        valueSource = this.y;
+                                    }
+
+                                    if (target.fields.length > 0 && typeof this.category === 'string') {
+                                        if (this.category.indexOf('thrLegend') > 0) {
+                                            label = this.category.substring(this.category.indexOf('<span class="inline">'));
+                                            label = label.replace('<span class="inline">', '');
+                                            label = label.replace('</span>', '');
+                                            label = label.replace('<b class="caret">', '');
+                                            label = label.replace('</b></a>', '');
+                                            label = label.replace('<ul class="dropdown-menu thrLegend">', '');//Lascialo così
+                                            label = label.replace('<ul class="dropdown-menu">', '');
+                                            label = label.replace('</ul></div>', '');
+                                        } else {
+                                            if (this.category.indexOf('<span>') > 0) {
+                                                label = this.category.substring(this.category.indexOf('<span>'));
+                                                label = label.replace("<span>", "");
+                                                label = label.replace("</span>", "");
+                                            } else {
+                                                label = this.category;
+                                            }
+                                        }
+
+                                        for (var i in target.fields) {
+                                            if (label === target.fields[i].fieldName) {
+                                                if (target.fields[i].thrSeries.length > 0) {
+                                                    for (var j in target.fields[i].thrSeries) {
+                                                        if ((parseFloat(valueSource) >= target.fields[i].thrSeries[j].min) && (parseFloat(valueSource) < target.fields[i].thrSeries[j].max)) {
+                                                            desc = target.fields[i].thrSeries[j].desc;
+                                                            //min = target.fields[i].thrSeries[j].min;
+                                                            max = target.fields[i].thrSeries[j].max;
+                                                            color = target.fields[i].thrSeries[j].color;
+                                                            rangeOnThisField = true;
+                                                        }
+                                                    }
+                                                } else {
+                                                    message = "This value doesn't belong to any of the defined ranges";
+                                                }
+                                            }
+                                        }
+                                    } else {
+                                        rangeOnThisField = false;
+                                        message = "No range defined on this field";
+                                    }
+                                } else {
+                                    rangeOnThisField = false;
+                                    message = "No range defined on this field";
+                                }
+
+                                var chartItemIdx = chartSeriesObject.findIndex(el => el.name === this.series.name);
+                                var dateLine = null;
+                                if (styleParameters.xAxisFormat == "numeric" && rowParameters[chartItemIdx].metricHighLevelType == "Dynamic") {
+                                    dateLine = "";
+                                    $("#<?= str_replace('.', '_', str_replace('-', '_', $_REQUEST['name_w'])) ?>_nextButton").hide();
+                                    $("#<?= str_replace('.', '_', str_replace('-', '_', $_REQUEST['name_w'])) ?>_prevButton").hide();
+                                } else {
+                                    if (trendType == 'monthWeek') {
+                                        var arraydays = ['Monday of 1st Week', 'Tuesday of 1st Week', 'Wednesday of 1st Week', 'Thursday of 1st Week', 'Friday of 1st Week', 'Saturday of 1st Week', 'Sunday of 1st Week', 'Monday of 2nd Week', 'Tuesday of 2nd Week', 'Wednesday of 2nd Week', 'Thursday of 2nd Week', 'Friday of 2nd Week', 'Saturday of 2nd Week', 'Sunday of 2nd Week', 'Monday of 3rd Week', 'Tuesday of 3rd Week', 'Wednesday of 3rd Week', 'Thursday of 3rd Week', 'Friday of 3rd Week', 'Saturday of 3rd Week', 'Sunday of 3rd Week', 'Monday of 4th Week', 'Tuesday of 4th Week', 'Wednesday of 4th Week', 'Thursday of 4th Week', 'Friday of 4th Week', 'Saturday of 4th Week', 'Sunday of 4th Week'];
+                                        dateLine = arraydays[this.x];
+
+                                    } else {
+                                        if (trendType == 'dayHour' && dayhourview == 'dayview') {
+                                            //dateLine='';
+                                            dateLine = new Date(this.x).toString().substring(4, 31);
+                                        } else {
+                                            dateLine = '<span style="color:' + this.color + '">\u25CF</span><b> ' + new Date(this.x).toString().substring(0, 31) + '</b><br/>';
+                                        }
+                                    }
+                                }
+
+                                if (rangeOnThisField) {
+                                    if ((desc !== null) && (desc !== '')) {
+                                        return '<span style="color:' + this.color + '">\u25CF</span><b> ' + getMetricSeriesDisplayName(this.series, rowParameters, metricText) + '</b>: <b>' + this.y + '</b><br/>' +
+                                            dateLine +
+                                            '<span style="color:' + this.color + '">\u25CF</span> ' + 'Range: between <b>' + min + '</b> and <b>' + max + '</b><br/>' +
+                                            '<span style="color:' + this.color + '">\u25CF</span> ' + 'Classification: <b>' + desc + '</b>';
+                                    } else {
+                                        return '<span style="color:' + this.color + '">\u25CF</span><b> ' + getMetricSeriesDisplayName(this.series, rowParameters, metricText) + '</b>: <b>' + this.y + '</b><br/>' +
+                                            dateLine +
+                                            '<span style="color:' + this.color + '">\u25CF</span> ' + 'Range: between <b>' + min + '</b> and <b>' + max + '</b><br/>';
+                                    }
+                                } else {
+                                    //  return '<span style="color:' + this.color + '">\u25CF</span><b> ' + this.series.name + '</b>: <b>' + this.y + '</b><br/>' +
+                                    //      dateLine +
+                                    //      '<span style="color:' + this.color + '">\u25CF</span> ' + message + '<br/>';
+                                    return '<span style="color:' + this.color + '">\u25CF</span><b> ' + getMetricSeriesDisplayName(this.series, rowParameters, metricText) + '</b>: <b>' + this.y + '</b><br/>' +
+                                        dateLine;
+                                }
+                            };
+
+        function clsCkCode() {
+            return !!(styleParameters.enableCKEditor && styleParameters.enableCKEditor == "ckeditor" && code);
+        }
+
+        // Adds an entry like "CurvedLinesZoom<n>" to the BI menu, as the Highcharts event handlers do.
+        function clsAddBIMenuEvent(prefix) {
+            let j = 1;
+            var events;
+            if (sessionStorage.getItem("events") == null) {
+                events = [prefix + "1"];
+                sessionStorage.setItem("events", JSON.stringify(events));
+            } else {
+                events = JSON.parse(sessionStorage.getItem("events"));
+                for (var e in events) {
+                    if (events[e].slice(0, prefix.length) == prefix) j = j + 1;
+                }
+                events.push(prefix + j);
+                sessionStorage.setItem("events", JSON.stringify(events));
+            }
+            let newId = prefix + j;
+            $('#BIMenuCnt').append('<div id="' + newId + '" class="row" data-selected="false"></div>');
+            $('#' + newId).append('<div class="col-md-12 orgMenuSubItemCnt">' + newId + '</div>');
+            $('#' + newId).on("click", function () {
+                var widgets = JSON.parse(sessionStorage.getItem("widgets"));
+                var index = JSON.parse(sessionStorage.getItem("events")).indexOf(newId);
+                for (var w in widgets) {
+                    if (widgets[w] != null) {
+                        $('body').trigger({type: "reloadPreviousContent_" + widgets[w], index: index});
+                    }
+                }
+            });
+            $('#' + newId).mouseover(function () { $('#' + newId).css('cursor', 'pointer'); });
+        }
+
+        function clsExecute(param, what) {
+            if (connections != null) {
+                param.connections = connections;
+            }
+            try {
+                execute_<?= $_REQUEST['name_w'] ?>(param);
+            } catch (e) {
+                console.log("Error in JS function from " + what + " on " + widgetName);
+            }
+        }
+
+        function clsFill(color, opacity) {
+            return SnapChart.colorWithOpacity(color, opacity);
+        }
+
+        // Thresholds per category band (same data as onDraw, category x axis only): dashed line at each max ("lines")
+        // or a light band from min to max ("areas").
+        function clsThresholdMarks(nCats) {
+            if (!((thresholdsJson !== null) && (thresholdsJson !== undefined) && (thresholdsJson !== 'undefined') && thresholdsJson.thresholdObject &&
+                  ((metricNameFromDriver === "undefined") || (metricNameFromDriver === undefined) || (metricNameFromDriver === "null") || (metricNameFromDriver === null)))) {
+                return null;
+            }
+            var look = styleParameters.alrLook;
+            if (look !== 'lines' && look !== 'areas') {
+                return null;
+            }
+            var axis = (thresholdsJson.thresholdObject.firstAxis.desc === styleParameters.xAxisDataset)
+                ? thresholdsJson.thresholdObject.firstAxis : thresholdsJson.thresholdObject.secondAxis;
+            var fields = (axis && axis.fields) ? axis.fields : [];
+            var lines = [], areas = [];
+            for (var i = 0; i < Math.min(fields.length, nCats); i++) {
+                var thr = (fields[i] && fields[i].thrSeries) ? fields[i].thrSeries : [];
+                for (var j = 0; j < thr.length; j++) {
+                    var max = parseFloat(thr[j].max), min = parseFloat(thr[j].min);
+                    var color = thr[j].color || '#ff0000';
+                    var label = {show: true, formatter: String(thr[j].desc !== '' && thr[j].desc !== undefined ? thr[j].desc : thr[j].max),
+                                 color: '#000000', backgroundColor: color, padding: [1, 3], fontFamily: 'Montserrat', fontSize: 10,
+                                 fontWeight: 'bold', fontStyle: 'italic'};
+                    if (look === 'lines' && !isNaN(max)) {
+                        lines.push([{coord: [i - 0.5, max], lineStyle: {color: color, type: [6, 3], width: 1},
+                                     label: Object.assign({position: 'insideStartBottom'}, label)}, {coord: [i + 0.5, max]}]);
+                    } else if (look === 'areas' && !isNaN(max) && !isNaN(min)) {
+                        areas.push([{coord: [i - 0.5, min], itemStyle: {color: color, opacity: 0.25},
+                                     label: Object.assign({position: 'insideTopLeft'}, label)}, {coord: [i + 0.5, max]}]);
+                    }
+                }
+            }
+            return {markLine: lines.length ? {silent: true, symbol: 'none', data: lines} : null,
+                    markArea: areas.length ? {silent: true, data: areas} : null};
+        }
+
+        function clsNum(v) {
+            if (v === null || v === undefined || v === '') {
+                return null;
+            }
+            var n = parseFloat(v);
+            return isNaN(n) ? null : n;
+        }
+
+        // ECharts options built from the same data as Highcharts (chartSeriesObject, xAxisType, xAxisCategories, styleParameters, ...).
+        function clsBuildEChartsOptions(secondaryAxis, subtitle) {
+            var option = SnapChart.echartsBaseOptions({fontFamily: 'Montserrat'});
+            var rowsStyle = {fontFamily: 'Montserrat', fontWeight: 'bold', fontSize: parseFloat(styleParameters.rowsLabelsFontSize) || 12, color: chartLabelsFontColor || '#666666'};
+            var colsStyle = {fontFamily: 'Montserrat', fontWeight: 'bold', fontSize: parseFloat(styleParameters.colsLabelsFontSize) || 12, color: chartLabelsFontColor || '#666666'};
+            var titleStyle = {fontFamily: 'Montserrat', fontWeight: 'bold', fontStyle: 'italic', fontSize: parseFloat(styleParameters.colsLabelsFontSize) || 12,
+                              color: styleParameters.colsLabelsFontColor || '#666666'};
+            option.useUTC = !!utcOption;  // Highcharts time.useUTC: utcOption
+            if (subtitle) {
+                option.title = {text: String(subtitle).replace(/\s+/g, ' ').trim(), left: 'center', top: 8, textStyle: {fontSize: 12, lineHeight: 14, fontWeight: 'normal', color: '#666666',
+                                fontFamily: '"Lucida Grande", "Lucida Sans Unicode", Arial, Helvetica, sans-serif'}};  // F48
+            }
+
+            var cats = (xAxisCategories && xAxisCategories.length) ? xAxisCategories : null;
+            var dayNames = null;  // F37: one category per point, names may repeat
+            if (!cats && trendType === 'monthWeek') {
+                (chartSeriesObject || []).forEach(function (s) {
+                    var d = (s && s.data) || [];
+                    if (d.length && Array.isArray(d[0]) && typeof d[0][0] === 'string' && isNaN(d[0][0]) && (!dayNames || d.length > dayNames.length)) {
+                        dayNames = d.map(function (p) { return p[0]; });
+                    }
+                });
+                cats = dayNames;
+            }
+            var xType = cats ? 'category' : (xAxisType === 'datetime' ? 'time' : 'value');
+            option.xAxis = {
+                type: xType,
+                snapHc: {},  // F7: time ticks like Highcharts (the adapter ignores it on non-time axes)
+                name: xAxisTitle || '',
+                nameLocation: 'end',
+                nameTextStyle: {fontFamily: 'Montserrat', fontWeight: 'bold', fontStyle: 'italic', fontSize: parseFloat(styleParameters.rowsLabelsFontSize) || 12,
+                                color: styleParameters.rowsLabelsFontColor || '#666666', align: 'right', verticalAlign: 'top', padding: [22, 0, 0, 0]},
+                axisLine: {show: true, lineStyle: {color: chartAxesColor || '#ccd6eb'}},
+                splitLine: {show: false},
+                axisLabel: Object.assign({hideOverlap: true}, rowsStyle)
+            };
+            if (cats) {
+                option.xAxis.data = cats.map(function (c) { return String(c).replace(/<[^>]*>/g, ''); });
+                option.xAxis.axisTick = {alignWithLabel: true};
+                if (dayNames) {  // F37: every name shown, rotated like Highcharts (autoRotation -45) when it does not fit
+                    var dayBox = (typeof $ === 'function') ? $("#<?= str_replace('.', '_', str_replace('-', '_', $_REQUEST['name_w'])) ?>_chartContainer") : null;
+                    var daySlot = (dayBox && dayBox.length ? dayBox.width() - 80 : 600) / dayNames.length;
+                    Object.assign(option.xAxis.axisLabel, {interval: 0, hideOverlap: false, rotate: daySlot < 0.75 * 9 * rowsStyle.fontSize ? 45 : 0});
+                } else {
+                    var metricCategories = Boolean(series && series.firstAxis && styleParameters.xAxisDataset === series.firstAxis.desc);
+                    option.xAxis.axisLabel.formatter = function (value) {
+                        return metricText.enabled ? metricText.label(rowParameters, value, metricCategories) : value;
+                    };
+                }
+            } else if (xType === 'time') {
+                option.xAxis.axisLabel.formatter = {year: '{yyyy}', month: "{MMM} '{yy}", day: '{d}. {MMM}', hour: '{HH}:{mm}',
+                                                    minute: '{HH}:{mm}', second: '{HH}:{mm}:{ss}', millisecond: '{HH}:{mm}:{ss}.{SSS}'};
+            } else {
+                option.xAxis.scale = true;
+            }
+
+            var yAxisText = null;
+            if (styleParameters.yAxisLabel != null) {
+                yAxisText = styleParameters.yAxisLabel;
+            } else {
+                if (chartSeriesObject.valueUnit != null) {
+                    yAxisText = chartSeriesObject.valueUnit;
+                }
+                if (yAxisType == "logarithmic") {
+                    yAxisText = yAxisText + " (logarithmic)";
+                }
+            }
+            var yAxis = function (min, max, name, show) {
+                return {
+                    type: (yAxisType === 'logarithmic') ? 'log' : 'value',
+                    scale: true,
+                    min: clsNum(min), max: clsNum(max),
+                    snapHc: {min: clsNum(min), max: clsNum(max),  // F3: scale like Highcharts
+                             threshold: /^(area|areaspline|column|bar)$/.test(highchartsChartType) ? 0 : null,
+                             labelFontSize: parseFloat(colsStyle && colsStyle.fontSize) || 11},
+                    name: name || '', nameLocation: 'middle', nameGap: 45, nameRotate: 90, nameTextStyle: titleStyle, snapHcTitle: true,  // F12
+                    axisLine: {show: true, lineStyle: {color: chartAxesColor || '#ccd6eb'}},
+                    splitLine: {show: show, lineStyle: {color: gridLineColor || '#e6e6e6'}},
+                    axisLabel: Object.assign({}, colsStyle)
+                };
+            };
+            option.yAxis = [yAxis(yAxisMin, yAxisMax, yAxisText, true)];
+            if (secondaryAxis) {
+                option.yAxis.push(Object.assign(yAxis(secondaryYAxisMin, secondaryYAxisMax, styleParameters.secondaryYAxisLab || '', false), {position: 'right'}));
+            }
+            option.grid = {left: yAxisText ? 30 : 10, right: secondaryAxis ? 40 : 20, top: subtitle ? 40 : 25, bottom: 40, containLabel: true,
+                           snapHcPlot: subtitle ? {top: 39} : true};  // F13: plot height like Highcharts
+
+            var opacity = parseFloat(areaOpacity);
+            if (isNaN(opacity)) {
+                opacity = 0.75;
+            }
+            var width = parseFloat(lineWidth);
+            var list = [], sourceSeries = [], seriesByName = new Map();
+            function pointSeries(params) {
+                return sourceSeries[params.seriesIndex] || seriesByName.get(params.seriesName) || {name: params.seriesName};
+            }
+            for (var i = 0; i < (chartSeriesObject || []).length; i++) {
+                var s = chartSeriesObject[i];
+                if (!s) {
+                    continue;
+                }
+                var type = s.type || highchartsChartType;
+                var step = (s.step !== undefined) ? s.step : lineStepMode;
+                var isArea = (type === 'area' || type === 'areaspline');
+                var isColumn = (type === 'column' || type === 'bar');
+                var item = {
+                    type: isColumn ? 'bar' : 'line',
+                    name: s.name,
+                    snapHcMarker: {index: i, kind: isColumn ? 'column' : (isArea ? 'area' : 'line')},  // F4
+                    z: 2 + i / 100,  // F15: later series above the earlier ones, like Highcharts
+                    yAxisIndex: (secondaryAxis && s.yAxis === 1) ? 1 : 0,
+                    data: (s.data || []).map(function (p) {
+                        if (dayNames && Array.isArray(p)) {  // F37
+                            return (p[1] === null || p[1] === undefined || p[1] === '') ? null : Number(p[1]);
+                        }
+                        if (Array.isArray(p)) {
+                            return [p[0], (p[1] === null || p[1] === undefined || p[1] === '') ? null : Number(p[1])];
+                        }
+                        if (p && typeof p === 'object') {
+                            return [p.x, p.y];
+                        }
+                        return (p === null || p === undefined || p === '') ? null : Number(p);
+                    }),
+                    connectNulls: true,
+                    snapHcInactiveWidth: 1,  // F40
+                    emphasis: {disabled: true},  // states.hover.enabled: false
+                    showSymbol: false,
+                    symbol: 'circle',
+                    symbolSize: 6
+                };
+                if (!isColumn) {
+                    item.smooth = (type === 'spline' || type === 'areaspline') && !step;
+                    item.step = step === 'left' ? 'end' : step === 'center' ? 'middle' : step === 'right' ? 'start' : false;  // F17: like Highcharts
+                    // F28: Highcharts sets lineWidth only for spline/areaspline series; line/area keep its default 2 px
+                    item.lineStyle = {width: (type === 'spline' || type === 'areaspline') && !isNaN(width) ? width : 2};
+                }
+                if (s.color) {
+                    item.itemStyle = {color: s.color};
+                    if (item.lineStyle) {
+                        item.lineStyle.color = s.color;
+                    }
+                }
+                if (isArea) {
+                    item.areaStyle = {opacity: opacity};
+                    item.z = 2 + list.length * 0.01;  // F46
+                }
+                if (stackingOption) {
+                    item.stack = 'total';
+                    item.stackOrder = 'seriesDesc';  // F46: Highcharts reversedStacks
+                }
+                if (s.dataLabels && s.dataLabels.enabled) {
+                    item.label = {show: true, fontFamily: 'Montserrat', fontWeight: 'bold', fontStyle: 'italic',
+                                  fontSize: parseFloat(styleParameters.dataLabelsFontSize) || 11, color: styleParameters.dataLabelsFontColor || '#000000',
+                                  formatter: function (p) {
+                                      var v = Array.isArray(p.value) ? p.value[1] : p.value;
+                                      var out = labelsFormat.call({y: v, series: pointSeries(p)}, true);
+                                      return (out === null || out === undefined) ? '' : String(out);
+                                  }};
+                }
+                if (!isColumn && (type === 'spline' || type === 'areaspline') && typeof lineWidth === 'string' && lineWidth !== '') {
+                    item.snapHcTrackerTol = (Number(lineWidth + '20') || 22) / 2;  // F32: Highcharts tracker width, see FIXES
+                }
+                list.push(item);
+                sourceSeries.push(s);
+                if (!seriesByName.has(s.name)) seriesByName.set(s.name, s);
+            }
+            var marks = cats ? clsThresholdMarks(cats.length) : null;
+            if (marks && list.length) {
+                if (marks.markLine) { list[0].markLine = marks.markLine; }
+                if (marks.markArea) { list[0].markArea = marks.markArea; }
+            }
+            option.series = list;
+            option.yAxis.forEach(function (ax, k) {  // F3
+                if (list.some(function (it) { return (it.yAxisIndex || 0) === k && (it.areaStyle || it.type === 'bar'); })) {
+                    ax.snapHc.threshold = 0;
+                }
+            });
+
+            option.tooltip.trigger = 'axis';
+            option.tooltip.snapHcNearest = true;  // F5: one point, like Highcharts
+            option.tooltip.snapHcTip = {gradient: true};  // F41
+            option.tooltip.formatter = function (params) {
+                return [].concat(params).map(function (p) {
+                    var x = Array.isArray(p.value) ? p.value[0] : (cats ? p.dataIndex : p.axisValue);
+                    var y = Array.isArray(p.value) ? p.value[1] : p.value;
+                    var category = cats ? cats[p.dataIndex] : x;
+                    return clsTooltipFormatter.call({x: x, y: y, color: p.color, category: category, key: category,
+                                                     series: pointSeries(p), point: {x: x, y: y, color: p.color}});
+                }).join('');
+            };
+            option.legend = {
+                show: true, bottom: 0, type: 'plain', snapWrap: true, itemGap: 24,
+                textStyle: {fontFamily: 'Montserrat', fontSize: parseFloat(styleParameters.legendFontSize) || 12, color: chartLabelsFontColor || '#333333'},
+                formatter: function (name) {
+                    return getMetricSeriesDisplayName(seriesByName.get(name) || {name: name}, rowParameters, metricText, true);
+                }
+            };
+            (function (lg) {  // F14: legend like Highcharts (itemDistance 24, rows = line height, bold, text-shadow)
+                var fs = lg.textStyle.fontSize;
+                lg.bottom = 13;
+                lg.itemGap = 0;
+                lg.textStyle.padding = [0, 24, 0, 0];
+                lg.textStyle.lineHeight = fs < 24 ? fs + 3 : Math.round(fs * 1.2);
+                lg.textStyle.fontWeight = 'bold';
+                lg.textStyle.textShadowColor = 'rgba(0,0,0,0.25)';
+                lg.textStyle.textShadowBlur = 1;
+                lg.textStyle.textShadowOffsetX = 1;
+                lg.textStyle.textShadowOffsetY = 1;
+            })(option.legend);
+            // zoomType: 'x' -> drag to zoom; restore = reset zoom
+            option.toolbox = {right: 5, top: 0, itemSize: 12, feature: {
+                dataZoom: {yAxisIndex: 'none', filterMode: 'none', title: {zoom: 'Zoom', back: 'Back'}},
+                restore: {title: 'Reset zoom'}
+            }};
+            if (styleParameters != null && styleParameters.exportM != null && styleParameters.exportM == "enabled") {
+                option.toolbox.snapHcExport = true;  // F34: export menu like Highcharts
+                option.toolbox.right = 40;
+            }
+            return option;
+        }
+
+        // Context menu restyle (SnapChart.ctxMenuRestyle). Chart colour = first series, like series[0].update({color}).
+        function clsRestyle(chart, change) {
+            if (!change) {
+                return;
+            }
+            var nY = chart.getOption().yAxis.length;
+            var ys = function (patch) { var a = []; for (var i = 0; i < nY; i++) { a.push(patch); } return a; };
+            if (change.chartColor) {
+                chart.setOption({series: [{itemStyle: {color: change.chartColor}, lineStyle: {color: change.chartColor}}]});
+            }
+            if (change.chartLabelsColor) {
+                chart.setOption({xAxis: {axisLabel: {color: change.chartLabelsColor}}, yAxis: ys({axisLabel: {color: change.chartLabelsColor}}),
+                                 legend: {textStyle: {color: change.chartLabelsColor}}});
+            }
+            if (change.chartAxesColor) {
+                chart.setOption({xAxis: {axisLine: {lineStyle: {color: change.chartAxesColor}}}, yAxis: ys({axisLine: {lineStyle: {color: change.chartAxesColor}}})});
+            }
+            if (change.chartPlaneColor) {
+                chart.setOption({yAxis: [{splitLine: {lineStyle: {color: change.chartPlaneColor}}}]});
+            }
+        }
+
+        // Dispatcher: drawHighcharts is the original Highcharts code, run only when the widget uses Highcharts.
+        function clsDrawChart(secondaryAxis, subtitle, drawHighcharts) {
+            var lib = clsChartLibrary();
+            var containerSel = '#<?= $_REQUEST['name_w'] ?>_chartContainer';
+            if (lib === 'echarts') {
+                chart = null;
+                var handle = SnapChart.create('echarts', containerSel, clsBuildEChartsOptions(secondaryAxis, subtitle));
+                if (!handle) {
+                    return;
+                }
+                var ec = handle.chart;
+                metricText.refreshECharts(handle, rowParameters);
+                ec.dispatchAction({type: 'takeGlobalCursor', key: 'dataZoomSelect', dataZoomSelectActive: true});
+                // zoom (chart.events.selection): CSBL code only
+                ec.on('datazoom', function () {
+                    if (!clsCkCode()) {
+                        return;
+                    }
+                    var ext = ec.getModel().getComponent('xAxis', 0).axis.scale.getExtent();
+                    minX = ext[0];
+                    maxX = ext[1];
+                    clsAddBIMenuEvent("CurvedLinesZoom");
+                    clsExecute({"event": "zoom", "t1": minX, "t2": maxX, "series": rowParameters}, "time zoom");
+                });
+                // reset zoom (xAxis.events.setExtremes without min/max)
+                ec.on('restore', function () {
+                    clsExecute({"event": "reset zoom", "t1": null, "t2": null, "series": rowParameters}, "time zoom");
+                    ec.dispatchAction({type: 'takeGlobalCursor', key: 'dataZoomSelect', dataZoomSelectActive: true});
+                });
+                // point click (plotOptions.series.point.events.click): the nearest point to a plain click, like Highcharts'
+                // hovered point (ECharts' own series click is swallowed by the drag-to-zoom cursor)
+                SnapChart.onPointClick(ec, function (params) {
+                    var x = Array.isArray(params.value) ? params.value[0] : params.dataIndex;
+                    var y = Array.isArray(params.value) ? params.value[1] : params.value;
+                    selectedX = xAxisCategories ? xAxisCategories[params.dataIndex] : x;
+                    if (clsCkCode()) {
+                        clsExecute({"event": "click", "t1": x, "t2": y, "series": rowParameters}, "click");
+                    }
+                });
+                // legend click (plotOptions.spline.events.legendItemClick): CSBL code, series still toggled
+                ec.on('legendselectchanged', function (params) {
+                    if (!clsCkCode()) {
+                        return;
+                    }
+                    // F2: like Highcharts, only spline series send it; metrics = x of the clicked series' points
+                    var f2Series = null;
+                    for (var f2i = 0; f2i < (chartSeriesObject || []).length; f2i++) {
+                        if (chartSeriesObject[f2i] && chartSeriesObject[f2i].name === params.name) {
+                            f2Series = chartSeriesObject[f2i];
+                        }
+                    }
+                    if (!f2Series || (f2Series.type || highchartsChartType) !== 'spline') {
+                        return;
+                    }
+                    var selectedData = {event: "legendItemClick", layers: [], metrics: []};
+                    (f2Series.data || []).forEach(function (pt, k) {
+                        selectedData.metrics[k] = Array.isArray(pt) ? pt[0] : (pt && pt.x !== undefined ? pt.x : k);
+                    });
+                    var it = 0;
+                    for (var name in params.selected) {
+                        selectedData.layers[it++] = {name: name, visible: !!params.selected[name]};
+                    }
+                    clsAddBIMenuEvent("CurvedLineLegendClick");
+                    if (connections != null) {
+                        selectedData.connections = connections;
+                    }
+                    try {
+                        execute_<?= $_REQUEST['name_w'] ?>(JSON.stringify(selectedData));  // F2: a JSON string, like Highcharts
+                    } catch (e) {
+                        console.log("Error in JS function from click on " + widgetName);
+                    }
+                });
+                $(containerSel).off('snapChartRestyle').on('snapChartRestyle', function (e, change) {
+                    clsRestyle(ec, change);
+                });
+                // like chart.events.load (onDraw) in Highcharts: lets the context menu bind its pickers
+                $("#<?= str_replace('.', '_', str_replace('-', '_', $_REQUEST['name_w'])) ?>_chartColorMenuItem").trigger('chartCreated');
+                $("#<?= str_replace('.', '_', str_replace('-', '_', $_REQUEST['name_w'])) ?>_chartPlaneColorMenuItem").trigger('chartCreated');
+                $("#<?= str_replace('.', '_', str_replace('-', '_', $_REQUEST['name_w'])) ?>_chartLabelsColorMenuItem").trigger('chartCreated');
+                $("#<?= str_replace('.', '_', str_replace('-', '_', $_REQUEST['name_w'])) ?>_chartAxesColorMenuItem").trigger('chartCreated');
+            } else if (lib === 'highcharts') {
+                if (window.echarts && echarts.getInstanceByDom($(containerSel)[0])) {
+                    SnapChart.dispose(containerSel);
+                }
+                $(containerSel).off('snapChartRestyle');
+                drawHighcharts();
+            } else {
+                SnapChart.showNotAvailable(containerSel);
+            }
+        }
+        // --- end patches-echarts ---
 
         function drawDiagram(timeDomain, xAxisFormat, yAxisFormat, subtitle)
         {
@@ -1659,6 +2220,8 @@ var <?= $_REQUEST['name_w'] ?>_loaded = false;
                     if  (styleParameters.yAxisMax) {
                         yAxisMax = styleParameters.yAxisMax;
                     }
+                    // patches-echarts: Highcharts code unchanged, drawn only when the widget uses Highcharts
+                    clsDrawChart(true, subtitle, function () {
                     chart = Highcharts.chart('<?= $_REQUEST['name_w'] ?>_chartContainer', {
                         chart: {
                             zoomType: 'x',
@@ -1841,6 +2404,13 @@ var <?= $_REQUEST['name_w'] ?>_loaded = false;
                             labels: {
                                 enabled: true,
                                 useHTML: false,
+                                formatter: function () {
+                                    if (metricText.enabled && Array.isArray(xAxisCategories)) {
+                                        var label = metricText.htmlLabel(rowParameters, this.value, styleParameters.xAxisDataset === series.firstAxis.desc);
+                                        if (label !== this.value) return label;
+                                    }
+                                    return this.axis.defaultLabelFormatter.call(this);
+                                },
                                 style: {
                                     fontFamily: 'Montserrat',
                                     fontSize: styleParameters.rowsLabelsFontSize + "px",
@@ -2029,12 +2599,12 @@ var <?= $_REQUEST['name_w'] ?>_loaded = false;
 
                                 if (rangeOnThisField) {
                                     if ((desc !== null) && (desc !== '')) {
-                                        return '<span style="color:' + this.color + '">\u25CF</span><b> ' + getMetricSeriesDisplayName(this.series, rowParameters) + '</b>: <b>' + this.y + '</b><br/>' +
+                                        return '<span style="color:' + this.color + '">\u25CF</span><b> ' + getMetricSeriesDisplayName(this.series, rowParameters, metricText) + '</b>: <b>' + this.y + '</b><br/>' +
                                             dateLine +
                                             '<span style="color:' + this.color + '">\u25CF</span> ' + 'Range: between <b>' + min + '</b> and <b>' + max + '</b><br/>' +
                                             '<span style="color:' + this.color + '">\u25CF</span> ' + 'Classification: <b>' + desc + '</b>';
                                     } else {
-                                        return '<span style="color:' + this.color + '">\u25CF</span><b> ' + getMetricSeriesDisplayName(this.series, rowParameters) + '</b>: <b>' + this.y + '</b><br/>' +
+                                        return '<span style="color:' + this.color + '">\u25CF</span><b> ' + getMetricSeriesDisplayName(this.series, rowParameters, metricText) + '</b>: <b>' + this.y + '</b><br/>' +
                                             dateLine +
                                             '<span style="color:' + this.color + '">\u25CF</span> ' + 'Range: between <b>' + min + '</b> and <b>' + max + '</b><br/>';
                                     }
@@ -2042,7 +2612,7 @@ var <?= $_REQUEST['name_w'] ?>_loaded = false;
                                     //  return '<span style="color:' + this.color + '">\u25CF</span><b> ' + this.series.name + '</b>: <b>' + this.y + '</b><br/>' +
                                     //      dateLine +
                                     //      '<span style="color:' + this.color + '">\u25CF</span> ' + message + '<br/>';
-                                    return '<span style="color:' + this.color + '">\u25CF</span><b> ' + getMetricSeriesDisplayName(this.series, rowParameters) + '</b>: <b>' + this.y + '</b><br/>' +
+                                    return '<span style="color:' + this.color + '">\u25CF</span><b> ' + getMetricSeriesDisplayName(this.series, rowParameters, metricText) + '</b>: <b>' + this.y + '</b><br/>' +
                                         dateLine;
                                 }
                             }
@@ -2193,7 +2763,7 @@ var <?= $_REQUEST['name_w'] ?>_loaded = false;
                         legend: {
                             useHTML: false,
                             labelFormatter: function () {
-                                return getMetricSeriesDisplayName(this, rowParameters);
+                                return getMetricSeriesDisplayName(this, rowParameters, metricText);
                             },
                             layout: 'horizontal',
                             align: 'center',
@@ -2218,6 +2788,8 @@ var <?= $_REQUEST['name_w'] ?>_loaded = false;
                         },
                         series: chartSeriesObject
                     });
+                    metricText.refreshChart(chart, rowParameters);
+                    });  // patches-echarts: end of the Highcharts draw function
                 } else {
                     // NO SECONDARY Y-AXIS
                     if  (styleParameters.yAxisMin) {
@@ -2226,6 +2798,8 @@ var <?= $_REQUEST['name_w'] ?>_loaded = false;
                     if  (styleParameters.yAxisMax) {
                         yAxisMax = styleParameters.yAxisMax;
                     }
+                    // patches-echarts: Highcharts code unchanged, drawn only when the widget uses Highcharts
+                    clsDrawChart(false, subtitle, function () {
                     chart = Highcharts.chart('<?= $_REQUEST['name_w'] ?>_chartContainer', {
                         chart: {
                             zoomType: 'x',
@@ -2408,6 +2982,13 @@ var <?= $_REQUEST['name_w'] ?>_loaded = false;
                             labels: {
                                 enabled: true,
                                 useHTML: false,
+                                formatter: function () {
+                                    if (metricText.enabled && Array.isArray(xAxisCategories)) {
+                                        var label = metricText.htmlLabel(rowParameters, this.value, styleParameters.xAxisDataset === series.firstAxis.desc);
+                                        if (label !== this.value) return label;
+                                    }
+                                    return this.axis.defaultLabelFormatter.call(this);
+                                },
                                 style: {
                                     fontFamily: 'Montserrat',
                                     fontSize: styleParameters.rowsLabelsFontSize + "px",
@@ -2573,12 +3154,12 @@ var <?= $_REQUEST['name_w'] ?>_loaded = false;
 
                                 if (rangeOnThisField) {
                                     if ((desc !== null) && (desc !== '')) {
-                                        return '<span style="color:' + this.color + '">\u25CF</span><b> ' + getMetricSeriesDisplayName(this.series, rowParameters) + '</b>: <b>' + this.y + '</b><br/>' +
+                                        return '<span style="color:' + this.color + '">\u25CF</span><b> ' + getMetricSeriesDisplayName(this.series, rowParameters, metricText) + '</b>: <b>' + this.y + '</b><br/>' +
                                             dateLine +
                                             '<span style="color:' + this.color + '">\u25CF</span> ' + 'Range: between <b>' + min + '</b> and <b>' + max + '</b><br/>' +
                                             '<span style="color:' + this.color + '">\u25CF</span> ' + 'Classification: <b>' + desc + '</b>';
                                     } else {
-                                        return '<span style="color:' + this.color + '">\u25CF</span><b> ' + getMetricSeriesDisplayName(this.series, rowParameters) + '</b>: <b>' + this.y + '</b><br/>' +
+                                        return '<span style="color:' + this.color + '">\u25CF</span><b> ' + getMetricSeriesDisplayName(this.series, rowParameters, metricText) + '</b>: <b>' + this.y + '</b><br/>' +
                                             dateLine +
                                             '<span style="color:' + this.color + '">\u25CF</span> ' + 'Range: between <b>' + min + '</b> and <b>' + max + '</b><br/>';
                                     }
@@ -2586,7 +3167,7 @@ var <?= $_REQUEST['name_w'] ?>_loaded = false;
                                     //  return '<span style="color:' + this.color + '">\u25CF</span><b> ' + this.series.name + '</b>: <b>' + this.y + '</b><br/>' +
                                     //      dateLine +
                                     //      '<span style="color:' + this.color + '">\u25CF</span> ' + message + '<br/>';
-                                    return '<span style="color:' + this.color + '">\u25CF</span><b> ' + getMetricSeriesDisplayName(this.series, rowParameters) + '</b>: <b>' + this.y + '</b><br/>' +
+                                    return '<span style="color:' + this.color + '">\u25CF</span><b> ' + getMetricSeriesDisplayName(this.series, rowParameters, metricText) + '</b>: <b>' + this.y + '</b><br/>' +
                                         dateLine;
                                 }
                             }
@@ -2739,7 +3320,7 @@ var <?= $_REQUEST['name_w'] ?>_loaded = false;
                         legend: {
                             useHTML: false,
                             labelFormatter: function () {
-                                return getMetricSeriesDisplayName(this, rowParameters);
+                                return getMetricSeriesDisplayName(this, rowParameters, metricText);
                             },
                             layout: 'horizontal',
                             align: 'center',
@@ -2764,6 +3345,8 @@ var <?= $_REQUEST['name_w'] ?>_loaded = false;
                         },
                         series: chartSeriesObject
                     });
+                    metricText.refreshChart(chart, rowParameters);
+                    });  // patches-echarts: end of the Highcharts draw function
                 }
 
             /*        if (styleParameters.secondaryYAxisM && styleParameters.secondaryYAxisM == 'yes') {
@@ -3185,7 +3768,7 @@ var <?= $_REQUEST['name_w'] ?>_loaded = false;
                             }
                         };
 
-                        chartSeriesObject.push(decorateMetricSeries(seriesSingleObj, rowParameters[i]));
+                        chartSeriesObject.push(decorateMetricSeries(seriesSingleObj, rowParameters[i], metricText));
                         break;
 
                     case "Dynamic":
@@ -3327,7 +3910,7 @@ var <?= $_REQUEST['name_w'] ?>_loaded = false;
                              chartSeriesObject.valueUnit = extractedData.metricValueUnit;
                          }
 
-                         chartSeriesObject.push(decorateMetricSeries(seriesSingleObj, rowParameters[i]));
+                         chartSeriesObject.push(decorateMetricSeries(seriesSingleObj, rowParameters[i], metricText));
 
                      //    }
 
@@ -3415,7 +3998,7 @@ var <?= $_REQUEST['name_w'] ?>_loaded = false;
                                 chartSeriesObject.valueUnit = aggregationGetData[i].metricValueUnit;
                             }
 
-                            chartSeriesObject.push(decorateMetricSeries(seriesSingleObj, rowParameters[i]));
+                            chartSeriesObject.push(decorateMetricSeries(seriesSingleObj, rowParameters[i], metricText));
                         }
 
                         break;
@@ -3522,7 +4105,7 @@ var <?= $_REQUEST['name_w'] ?>_loaded = false;
                                 }
                             };
 
-                            chartSeriesObject.push(decorateMetricSeries(seriesSingleObj, rowParameters[i]));
+                            chartSeriesObject.push(decorateMetricSeries(seriesSingleObj, rowParameters[i], metricText));
                         }
                         else
                         {
@@ -3618,7 +4201,7 @@ var <?= $_REQUEST['name_w'] ?>_loaded = false;
                                         }
                                     };
 
-                                    chartSeriesObject.push(decorateMetricSeries(seriesSingleObj, rowParameters[i]));
+                                    chartSeriesObject.push(decorateMetricSeries(seriesSingleObj, rowParameters[i], metricText));
                                 }
 
                             } else {
@@ -3843,7 +4426,7 @@ var <?= $_REQUEST['name_w'] ?>_loaded = false;
                                         }
                                     };
 
-                                    chartSeriesObject.push(decorateMetricSeries(seriesSingleObj, rowParameters[i]));
+                                    chartSeriesObject.push(decorateMetricSeries(seriesSingleObj, rowParameters[i], metricText));
                                 }
                             }
                         }
@@ -3909,6 +4492,7 @@ var <?= $_REQUEST['name_w'] ?>_loaded = false;
              upLimit = null;
              }*/
             errorsLog = null;
+            var noDataMetrics = [];
 
             if (fromAggregate) {
                 setupCurvedLineLoadingPanel(firstLoad);
@@ -3979,6 +4563,7 @@ var <?= $_REQUEST['name_w'] ?>_loaded = false;
                                     aggregationGetData[data.index] = data;
                                     if (data.metricHighLevelType == "Sensor" || data.metricHighLevelType == "IoT Device Variable" || data.metricHighLevelType == "Data Table Variable" || data.metricHighLevelType == "Mobile Device Variable") {
                                         if (data.data == null || JSON.parse(data.data).realtime == null || JSON.parse(data.data).realtime.results == null) {
+                                            if (typeof data.label === 'string') noDataMetrics.push({name: data.label, row: rowParameters[data.index]});
                                             if (errorsLog != null) {
                                                 errorsLog = errorsLog + "No Data Available in the Selected Time-Range for: " + data.label + "; ";
                                             } else {
@@ -3990,6 +4575,7 @@ var <?= $_REQUEST['name_w'] ?>_loaded = false;
                                     } else if (data.metricHighLevelType == "MyKPI") {
                                         if (data.data != null) {
                                             if (JSON.parse(data.data).length == 0) {
+                                                if (typeof data.label === 'string') noDataMetrics.push({name: data.label, row: rowParameters[data.index]});
                                                 if (errorsLog != null) {
                                                     errorsLog = errorsLog + "No Data Available in the Selected Time-Range for: " + data.label + "; ";
                                                 } else {
@@ -4105,7 +4691,7 @@ var <?= $_REQUEST['name_w'] ?>_loaded = false;
                                         $("#<?= $_REQUEST['name_w'] ?>_table").hide();
                                         //    $('#<?= $_REQUEST['name_w'] ?>_noDataAlert').show();
                                         if (errorsLog != null) {
-                                                noDataMessages.show(errorsLog);
+                                                noDataMessages.show(errorsLog, noDataMetrics.slice());
                                         } else {
                                             noDataMessages.show("No Data Available in the Selected Time-Range.");
                                         }
@@ -4219,6 +4805,7 @@ var <?= $_REQUEST['name_w'] ?>_loaded = false;
                                     aggregationGetData[data.index] = data;
                                     if (data.metricHighLevelType == "Sensor" || data.metricHighLevelType == "IoT Device Variable" || data.metricHighLevelType == "Data Table Variable" || data.metricHighLevelType == "Mobile Device Variable") {
                                         if (data.data == null || JSON.parse(data.data).realtime == null || JSON.parse(data.data).realtime.results == null) {
+                                            if (typeof data.label === 'string') noDataMetrics.push({name: data.label, row: rowParameters[data.index]});
                                             if (errorsLog != null) {
                                                 errorsLog = errorsLog + "No Data Available in the Selected Time-Range for: " + data.label + "; ";
                                             } else {
@@ -4230,6 +4817,7 @@ var <?= $_REQUEST['name_w'] ?>_loaded = false;
                                     } else if (data.metricHighLevelType == "MyKPI") {
                                         if (data.data != null) {
                                             if (JSON.parse(data.data).length == 0) {
+                                                if (typeof data.label === 'string') noDataMetrics.push({name: data.label, row: rowParameters[data.index]});
                                                 if (errorsLog != null) {
                                                     errorsLog = errorsLog + "No Data Available in the Selected Time-Range for: " + data.label + "; ";
                                                 } else {
@@ -4345,7 +4933,7 @@ var <?= $_REQUEST['name_w'] ?>_loaded = false;
                                         $("#<?= $_REQUEST['name_w'] ?>_table").hide();
                                         //    $('#<?= $_REQUEST['name_w'] ?>_noDataAlert').show();
                                         if (errorsLog != null) {
-                                            noDataMessages.show(errorsLog);
+                                            noDataMessages.show(errorsLog, noDataMetrics.slice());
                                         } else {
                                             noDataMessages.show("No Data Available in the Selected Time-Range.");
                                         }
@@ -4731,7 +5319,7 @@ var <?= $_REQUEST['name_w'] ?>_loaded = false;
         $(document).on('resizeHighchart_' + widgetName, function(event) 
         {
             showHeader = event.showHeader;
-            $('#<?= $_REQUEST['name_w'] ?>_chartContainer').highcharts().reflow();
+            SnapChart.resize('#<?= $_REQUEST['name_w'] ?>_chartContainer'); // patches-echarts: was .highcharts().reflow()
         });
         
         //Nuova versione

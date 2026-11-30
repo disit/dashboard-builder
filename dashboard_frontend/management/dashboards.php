@@ -126,10 +126,14 @@ else
         <?php include "theme-switcher.php"?>
 
         <!--Highchart -->
+        <?php if (!isset($highchartsEnabled) || $highchartsEnabled) { // patches-echarts: Highcharts on ?>
         <script src="https://code.highcharts.com/stock/highstock.js"></script>
         <script src="https://code.highcharts.com/stock/modules/data.js"></script>
         <script src="https://code.highcharts.com/stock/modules/exporting.js"></script>
         <script src="https://code.highcharts.com/stock/modules/export-data.js"></script>
+        <?php } else { // patches-echarts: Highcharts off -> stand-in, no Highcharts code loaded ?>
+        <script src="../js/chartlib/highcharts-disabled/highcharts.js"></script>
+        <?php } ?>
         <!-- Custom scripts -->
         <script type="text/javascript" src="../js/dashboard_mng.js"></script>
         <!-- Chat CSS -->

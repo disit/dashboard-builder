@@ -444,7 +444,7 @@ td.dt-center:last-child {
 
         let hover = arrayHover[hoverIndex];
         if (hover) {
-            if (deviceTranslationsEnabled) hover = applyTranslationRules(hover);
+            if (deviceTranslationsEnabled && typeof applyTranslationRules === 'function' && typeof hover === 'string') hover = applyTranslationRules(hover);
             hover = escapeWidgetTranslationHTML(deviceTextTranslator ? deviceTextTranslator.text(hover) : hover);
         }
 
@@ -491,7 +491,7 @@ td.dt-center:last-child {
 
     // init DataTable - uso initComplete per adjust/draw
 
-    var translationKeys = prepareDeviceTableTranslations(arr_col, dataSet, arr_c, deviceTextTranslator,
+    var translationKeys = prepareDeviceTableTranslations(arr_col, arr_c, deviceTextTranslator,
         showActions ? arrayHover.slice(0, Object.entries(dt_actions).filter(([key,value]) => key !== 'pin' || value === 'show').length) : []);
     
 window.tables = window.tables || {};
@@ -676,45 +676,24 @@ window.tables[name_w] = $table.DataTable({
 			//////
 		
         // DeviceTable display translation adapter
-        function isEligibleDeviceTableText(columnKey, value, columnTitles) {
-            if (['device','serviceUri','actions','dateObserved','id','deviceId','iotId','deviceName','Device'].indexOf(columnKey) !== -1 ||
-                typeof value !== 'string' || columnKey.indexOf('@') !== -1 || !value.trim()) return false;
-            if ((columnTitles || []).some(function (column) { return column.value === columnKey && column.format; })) return false;
-            var text = value.trim();
-            return !/^[+-]?(?:\d+(?:[.,]\d*)?|[.,]\d+)(?:[eE][+-]?\d+)?$/.test(text) &&
-                !/^(?:true|false)$/i.test(text) && !/^[a-z][a-z0-9+.-]*:[^\s]+$/i.test(text) &&
-                !/^\d{4}-\d{2}-\d{2}(?:$|[T\s])/.test(text) &&
-                !/^\d{1,2}[/-]\d{1,2}[/-]\d{2,4}(?:$|\s)/.test(text) &&
-                ! /^[A-Z]+$/.test(text) &&
-                !/^\d{1,2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:$|\s|Z|[+-]\d{2})/.test(text);
-        }
-
-        function prepareDeviceTableTranslations(columns, dataSet, columnTitles, translator, hovers) {
+        function prepareDeviceTableTranslations(columns, columnTitles, translator, hovers) {
             var keys = ['No data available in table', 'No matching records found'];
-            //
             columns.forEach(function (column) {
-                if (deviceTranslationsEnabled) column.title = applyTranslationRules(column.title);
+                if (deviceTranslationsEnabled && typeof applyTranslationRules === 'function' && typeof column.title === 'string' &&
+                    !(columnTitles || []).some(function (entry) {
+                        return entry && entry.value === (column.data === 'actions' ? 'Actions' : column.data) && entry.name === column.title;
+                    })) column.title = applyTranslationRules(column.title);
                 column._s4cOriginalTitle = column.title;
-                //if (column.className === 'none') return;
                 keys.push(column.title);
                 if (translator) {
                     var title = translator.text(column.title);
                     if (title !== column.title) column.title = escapeWidgetTranslationHTML(title);
                 }
-                if (column.data === 'actions') return;
-               /* dataSet.forEach(function (row) {
-                    if (isEligibleDeviceTableText(column.data, row[column.data], columnTitles)) keys.push(row[column.data]);
-                });*/
-                column.render = function (value, type) {
-                    if (type !== 'display' || !translator || !isEligibleDeviceTableText(column.data, value, columnTitles)) return value;
-                    var translated = translator.text(value);
-                    return translated !== value ? escapeWidgetTranslationHTML(translated) : value;
-                };
             });
-            //hovers =  applyTranslationRules(hovers);
-            (hovers || []).forEach(function (hover) { 
-                if (deviceTranslationsEnabled) hover = applyTranslationRules(hover);
-                if (typeof hover === 'string' && hover.trim()) keys.push(hover); 
+            (hovers || []).forEach(function (hover) {
+                if (typeof hover !== 'string' || !hover.trim()) return;
+                if (deviceTranslationsEnabled && typeof applyTranslationRules === 'function') hover = applyTranslationRules(hover);
+                if (hover.trim()) keys.push(hover);
             });
             return keys;
         }
@@ -903,9 +882,9 @@ window.tables[name_w] = $table.DataTable({
 
                                         // CREA comunque la tabella (solo header)
                                         createTable();
-                                        initAutoResize(<?= $_REQUEST['name_w'] ?>);
+                                        initAutoResize('<?= $_REQUEST['name_w'] ?>'); // patches-devicetable: was unquoted (passed the element, not the name)
                                         setTimeout(() => {
-                                            window.tables[name_w].columns.adjust();
+                                            window.tables['<?= $_REQUEST['name_w'] ?>'].columns.adjust(); // patches-devicetable: name_w undefined here
                                         }, 0);
                                         // pulisci paginazione
                                         $('#paging_table_<?= $_REQUEST['name_w'] ?>').empty();
@@ -925,9 +904,9 @@ window.tables[name_w] = $table.DataTable({
                             count--;
                             if (count === 0) {
                                 createTable();
-                                initAutoResize(name_w);
+                                initAutoResize('<?= $_REQUEST['name_w'] ?>'); // patches-devicetable: name_w undefined here
                                         setTimeout(() => {
-                                            window.tables[name_w].columns.adjust();
+                                            window.tables['<?= $_REQUEST['name_w'] ?>'].columns.adjust(); // patches-devicetable: name_w undefined here
                                         }, 0);
                             }
                         }
@@ -1170,7 +1149,11 @@ function goToPage(page) {
         $(document).off('resizeHighchart_' + widgetName);
         $(document).on('resizeHighchart_' + widgetName, function (event) {
             showHeader = event.showHeader;
-            $('#<?= $_REQUEST['name_w'] ?>_chartContainer').highcharts().reflow();
+            // patches-echarts: this widget has no _chartContainer, so the old call threw a TypeError whenever resizeHighchart_ fired.
+            var chartContainer = $('#<?= $_REQUEST['name_w'] ?>_chartContainer');
+            if (chartContainer.length && typeof chartContainer.highcharts === 'function' && chartContainer.highcharts()) {
+                chartContainer.highcharts().reflow();
+            }
         });
 
         function addButtonsListerners(){
@@ -1179,7 +1162,7 @@ function goToPage(page) {
             //$('#tbody_<?= $_REQUEST['name_w'] ?>').on('click', 'td.expand-content', function () {
 			$('#maintable_<?= $_REQUEST['name_w'] ?> tbody').on('click', 'td.expand-content', function () {
                // var data = table.row($(this).parents('tr')).data();
-               const dt = window.tables?.[name_w];
+               const dt = window.tables?.['<?= $_REQUEST['name_w'] ?>']; // patches-devicetable: name_w undefined here
                 const data = dt?.row($(this).closest('tr'))?.data();
                 var tr = $(this).closest('tr');
                 var row = table.row(tr);
@@ -1651,6 +1634,7 @@ function resizeDataTable(name_w) {
 
 function initAutoResize(name_w) {
     const el = document.getElementById(name_w + "_content");
+    if (!el) return; // patches-devicetable: observe(null) threw a TypeError
     new ResizeObserver(() => {
     const dt = window.tables?.[name_w];
     if (!dt) return;

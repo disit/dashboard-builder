@@ -7,24 +7,37 @@
 
 /* HIGHCHARTS STYLES */
 
+:root {
+    --snap-chart-font-family: 'Condensed', sans-serif;
+    --snap-chart-font-size: 1.1rem;
+}
+
 text {
    	text-shadow: none!important;
-    font-family: 'Condensed', sans-serif!important;
+    font-family: var(--snap-chart-font-family)!important;
     font-weight: 600!important;
-    font-size: 1.1rem!important;
+    font-size: var(--snap-chart-font-size)!important;
 }
 
 tspan{
-	font-family: 'Condensed', sans-serif!important;
+	font-family: var(--snap-chart-font-family)!important;
 }
 
 
+:root {
+    --snap-chart-label-color: #fff;
+}
+
+div[id*='widgetSpeedometer'][id$='_chartContainer'] {
+    --snap-chart-gauge-axis-color: #000;
+}
+
 div[id*='widgetSpeedometer'] > div.highcharts-container > svg > .highcharts-radial-axis-labels > text{
-    fill: black!important;
+    fill: var(--snap-chart-gauge-axis-color, black)!important;
 }
 
 :is(.highcharts-axis-labels, .highcharts-legend-item, .highcharts-axis) > text {
-    fill: white!important;
+    fill: var(--snap-chart-label-color)!important;
 }
 
 

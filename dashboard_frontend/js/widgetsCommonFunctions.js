@@ -780,7 +780,7 @@ function getSmartCitySensorValues(metric, i, smUrl, timeRange, syncFlag, callbac
             let extractedData = {};
           //  let endFlag = false;
             if (originalData.realtime) {
-                if (originalData.realtime.results) {
+                if (originalData.realtime.results && originalData.realtime.results.bindings && originalData.realtime.results.bindings.length > 0) {
                     if (originalData.realtime.results.bindings.length > 1) {
                         var tmpData = [];
                         extractedData.value = [];
@@ -867,6 +867,24 @@ function getMyKPIValues(metricObj, i, timeRange, lastValue, callback) {
         timeRange = "";
     }
 
+    function complete(point) {
+        let extractedData = {};
+        extractedData.value = point ? point.value : null;
+        extractedData.metricType = metricObj[i].metricType;
+        if (metricObj[i].metricId.includes("datamanager/api/v1/poidata/")) {
+            extractedData.metricId = metricObj[i].metricId.split("datamanager/api/v1/poidata/")[1];
+            extractedData.metricName = metricObj[i].metricName + "_" + metricObj[i].metricId.split("datamanager/api/v1/poidata/")[1];
+        } else {
+            extractedData.metricId = metricObj[i].metricId;
+            extractedData.metricName = metricObj[i].metricName + "_" + metricObj[i].metricId;
+        }
+        extractedData.measuredTime = point ? new Date(point.dataTime).toUTCString() : null;
+        if (point && point.valueUnit != null) {
+            extractedData.metricValueUnit = point.valueUnit;
+        }
+        callback(extractedData);
+    }
+
     $.ajax({
         url: "../controllers/myKpiProxy.php",
         type: "GET",
@@ -879,27 +897,12 @@ function getMyKPIValues(metricObj, i, timeRange, lastValue, callback) {
         async: true,
         dataType: 'json',
         success: function(data) {
-            let extractedData = {};
-         //   var convertedData = convertDataFromMyKpiToDm(data);
-            extractedData.value = data[0].value;
-            extractedData.metricType = metricObj[i].metricType;
-            if (metricObj[i].metricId.includes("datamanager/api/v1/poidata/")) {
-                extractedData.metricId = metricObj[i].metricId.split("datamanager/api/v1/poidata/")[1];
-                extractedData.metricName = metricObj[i].metricName + "_" + metricObj[i].metricId.split("datamanager/api/v1/poidata/")[1];
-            } else {
-                extractedData.metricId = metricObj[i].metricId;
-                extractedData.metricName = metricObj[i].metricName + "_" + metricObj[i].metricId;
-            }
-            extractedData.measuredTime = new Date(data[0].dataTime).toUTCString();
-            if(data[0].valueUnit != null) {
-                extractedData.metricValueUnit = data[0].valueUnit;
-            }
-            callback(extractedData);
-            //callback(data);
+            complete(data && data[0]);
         },
         error: function (data) {
             console.log("Errore!");
             console.log(JSON.stringify(data));
+            complete(null);
         }
     });
 
@@ -1538,21 +1541,115 @@ function getMetricDisplayLabel(rowParams, key, allowCompositeName) {
     return key;
 }
 
+// Metric display keys share the normal widget translation cache and registration queue.
+function createMetricLabelTranslator(widgetName, dashboardId) {
+    var enabled = typeof dashboardTranslationsEnabled !== 'undefined' && dashboardTranslationsEnabled === true &&
+        typeof applyTranslationRules === 'function';
+    var translator = enabled ? createWidgetTextTranslator(widgetName, dashboardId) : null;
+
+    function rows(value) {
+        if (typeof value === 'string') {
+            try { value = JSON.parse(value); } catch (error) { return []; }
+        }
+        if (Array.isArray(value)) return value;
+        if (!value || typeof value !== 'object') return [];
+        return 'metricType' in value || 'smField' in value ? [value] : Object.values(value);
+    }
+    function fields(row) {
+        return [row.smField, row.metricType].filter(function (key) {
+            return isNonEmptyMetricLabel(key) && !/^(?:https?:|urn:|[\d.]+$)/i.test(key);
+        });
+    }
+    function find(rowParameters, name, composite) {
+        if (!translator || !isNonEmptyMetricLabel(name)) return null;
+        var candidates = rows(rowParameters).filter(Boolean);
+        if (composite && candidates.some(function (row) { return row.legendLabels === name; })) return null;
+        for (var row of candidates) {
+            if (composite && isNonEmptyMetricLabel(row.legendLabels)) continue;
+            for (var field of fields(row)) {
+                if (name === field) return {key: field, prefix: ''};
+                if (composite && name.endsWith(' - ' + field) &&
+                    (name === row.label || name === row.metricName + ' - ' + field)) {
+                    return {key: field, prefix: name.slice(0, -field.length)};
+                }
+            }
+        }
+        return null;
+    }
+    function resolve(reference, original, fallback) {
+        if (!translator || !reference) return fallback;
+        var key = applyTranslationRules(reference.key);
+        if (!isNonEmptyMetricLabel(key)) return fallback;
+        var translated = translator.text(key);
+        if (translated !== key) return reference.prefix + translated;
+        return fallback !== original ? fallback : reference.prefix + key;
+    }
+    function label(rowParameters, name, isMetric, composite, fallback) {
+        if (fallback === undefined) fallback = getMetricDisplayLabel(rowParameters, name, composite);
+        return resolve(isMetric === false ? null : find(rowParameters, name, composite), name, fallback);
+    }
+    function htmlLabel(rowParameters, name, isMetric) {
+        var legacy = getMetricDisplayLabel(rowParameters, name);
+        var displayed = label(rowParameters, name, isMetric, false, legacy);
+        return displayed === legacy ? legacy : escapeWidgetTranslationHTML(displayed);
+    }
+    function load(rowParameters, onLoaded) {
+        if (!translator) return;
+        var keys = new Set();
+        rows(rowParameters).filter(Boolean).forEach(function (row) {
+            fields(row).forEach(function (field) {
+                var key = applyTranslationRules(field);
+                if (isNonEmptyMetricLabel(key)) keys.add(key);
+            });
+        });
+        if (!keys.size) return;
+        keys = Array.from(keys);
+        var previous = keys.map(translator.text);
+        translator.load(keys).then(function (result) {
+            if (result && result.detail === 'Ok' && result.enabled && onLoaded) {
+                onLoaded(keys.some(function (key, index) { return translator.text(key) !== previous[index]; }));
+            }
+        });
+    }
+    return {enabled: enabled, label: label, htmlLabel: htmlLabel, find: find, resolve: resolve, load: load,
+        refreshChart: function (chart, rowParameters) {
+            load(rowParameters, function (changed) {
+                if (!changed || !chart || !chart.renderTo || !chart.renderTo.isConnected || !chart.series) return;
+                if (Highcharts.charts[chart.index] !== chart) return;
+                chart.isDirtyLegend = true;
+                chart.axes.forEach(function (axis) { axis.isDirty = true; });
+                chart.series.forEach(function (series) { series.isDirty = true; });
+                chart.redraw(false);
+            });
+        },
+        refreshECharts: function (handle, rowParameters) {
+            load(rowParameters, function (changed) {
+                if (!changed || !handle || !handle.el.isConnected || SnapChart.getHandle(handle.el) !== handle ||
+                    handle.chart.isDisposed()) return;
+                // Re-evaluate display formatters on the live chart, preserving zoom, data and selection.
+                handle.chart.setOption({}, {silent: true});
+                SnapChart.fitLegend(handle);
+            });
+        }
+    };
+}
+
 function isNonEmptyMetricLabel(value) {
     return typeof value === 'string' && value.trim() !== '';
 }
 
 // Bind the display label to its own row; never change the name used for data matching.
-function decorateMetricSeries(seriesObject, rowParameter) {
+function decorateMetricSeries(seriesObject, rowParameter, metricText) {
     if (seriesObject) {
         let name = seriesObject.name_w || seriesObject.name || '';
         name = isNonEmptyMetricLabel(name) ? name : '';
         seriesObject.metricDisplayName = getMetricDisplayLabel([rowParameter], name, true);
+        if (metricText) seriesObject.metricDisplayReference = metricText.find([rowParameter], name, true);
     }
     return seriesObject;
 }
 
-function getMetricSeriesDisplayName(seriesObject, rowParams) {
+function getMetricSeriesDisplayName(seriesObject, rowParams, metricText, plainText) {
     if (!seriesObject) {
         return '';
     }
@@ -1564,10 +1661,21 @@ function getMetricSeriesDisplayName(seriesObject, rowParams) {
         displayName = seriesObject.userOptions.metricDisplayName;
     }
     if (isNonEmptyMetricLabel(displayName)) {
-        return displayName;
+        var options = seriesObject.userOptions || seriesObject.options || seriesObject;
+        var reference = options.metricDisplayReference;
+        var original = reference ? reference.prefix + reference.key : displayName;
+        var translatedName = metricText ? metricText.resolve(reference, original, displayName) : displayName;
+        return plainText === true || translatedName === displayName ? translatedName : escapeWidgetTranslationHTML(translatedName);
     }
     displayName = isNonEmptyMetricLabel(seriesObject.name_w) ? seriesObject.name_w :
         (isNonEmptyMetricLabel(seriesObject.name) ? seriesObject.name : '');
+    if (metricText && metricText.enabled) {
+        var seriesOptions = seriesObject.userOptions || seriesObject.options || seriesObject;
+        var sourceName = seriesOptions.name_w || displayName;
+        var legacy = getMetricDisplayLabel(rowParams, sourceName, true);
+        var label = metricText.label(rowParams, sourceName, true, true, legacy);
+        if (label !== legacy) return plainText === true ? label : escapeWidgetTranslationHTML(label);
+    }
     return getMetricDisplayLabel(rowParams, displayName, true);
 }
 
@@ -3690,3 +3798,38 @@ var WidgetDateTimePopover = (function ($) {
 
     return {create: create, get: get};
 }(jQuery));
+
+// --- Highcharts -> ECharts migration (patches-echarts) ---
+// Loads ECharts and the SnapChart adapter (js/chartlib/) on every page that loads this file.
+// This file is a normal blocking <script>, so document.write adds both scripts right after it,
+// before the widgets run. If this file is ever loaded after the page has finished parsing,
+// the scripts are appended instead (asynchronously), because document.write would wipe the page then.
+(function () {
+    var CHARTLIB_VERSION = 'echarts-6.1.0_adapter-0.8.0-2cc7f1c8';
+    if (typeof window.SnapChart !== 'undefined') {
+        return;
+    }
+    var me = document.currentScript;
+    if (!me || !me.src) {
+        return;
+    }
+    var base = me.src.replace(/widgetsCommonFunctions\.js.*$/, 'chartlib/');
+    var files = [];
+    if (typeof window.echarts === 'undefined') {
+        files.push(base + 'echarts.min.js?v=' + CHARTLIB_VERSION);
+    }
+    files.push(base + 'chartAdapter.js?v=' + CHARTLIB_VERSION);
+    if (document.readyState === 'loading') {
+        for (var i = 0; i < files.length; i++) {
+            document.write('<script src="' + files[i] + '" type="text/javascript" charset="utf-8"><\/script>');
+        }
+    } else {
+        for (var j = 0; j < files.length; j++) {
+            var s = document.createElement('script');
+            s.src = files[j];
+            s.async = false;
+            document.head.appendChild(s);
+        }
+    }
+})();
+// --- end patches-echarts ---
