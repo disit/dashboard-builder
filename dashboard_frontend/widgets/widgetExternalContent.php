@@ -188,91 +188,169 @@ try {
         }
 
         function removeJsComments(source) {
-            let result = "";
-            let quote = null;
-            let escaped = false;
+            const protectedSource = protectComments(source);
+            const comments = Array.isArray(protectedSource?.comments) ? protectedSource.comments : [];
+            const protectedCode = typeof protectedSource?.code === "string" ? protectedSource.code : String(source ?? "");
 
-            for (let i = 0; i < source.length; i++) {
-                const char = source[i];
-                const next = source[i + 1];
-
-                if (quote) {
-                    result += char;
-                    if (escaped) escaped = false;
-                    else if (char === "\\") escaped = true;
-                    else if (char === quote) quote = null;
-                    continue;
-                }
-
-                if (char === "'" || char === '"' || char === "`") {
-                    quote = char;
-                    result += char;
-                } else if (char === "/" && next === "/") {
-                    while (i < source.length && source[i] !== "\n" && source[i] !== "\r") i++;
-                    if (i < source.length) result += source[i];
-                } else if (char === "/" && next === "*") {
-                    i += 2;
-                    while (i < source.length && !(source[i] === "*" && source[i + 1] === "/")) {
-                        if (source[i] === "\n" || source[i] === "\r") result += source[i];
-                        i++;
-                    }
-                    i++;
-                } else {
-                    result += char;
-                }
-            }
-
-            return result;
+            return protectedCode.replace(/__COMMENT_(\d+)__/g, (match, index) => {
+                const comment = comments[Number(index)];
+                // Preserve unknown tokens: they may be literal source text.
+                if (typeof comment !== "string") return match;
+                return comment.replace(/[^\r\n\u2028\u2029]/g, " ");
+            });
         }
 
         function protectComments(source) {
             const comments = [];
-            let result = "";
-            let quote = null;
-            let escaped = false;
+            const protect = value => {
+                const index = comments.push(value) - 1;
+                return `__COMMENT_${index}__`;
+            };
 
-            for (let i = 0; i < source.length; i++) {
-                const char = source[i];
-                const next = source[i + 1];
-                let end = -1;
+            const protectCodeComments = (code, cssOnly = false) => {
+                let result = "";
+                let quote = null;
+                let escaped = false;
 
-                if (!quote && char === "<" && source.startsWith("<!--", i)) {
-                    end = source.indexOf("-->", i + 4);
-                    if (end < 0) end = source.length - 3;
-                    else end += 2;
-                } else if (
-                    quote === null &&
-                    char === "/" &&
-                    next === "/" &&
-                    !/[a-z][a-z\d+.-]*:$/i.test(source.slice(Math.max(0, i - 16), i))
-                ) {
-                    end = i + 2;
-                    while (end < source.length && source[end] !== "\n" && source[end] !== "\r") end++;
-                    end--;
-                } else if (quote === null && char === "/" && next === "*") {
-                    end = source.indexOf("*/", i + 2);
-                    if (end < 0) end = source.length - 1;
-                    else end++;
+                const quoteTokenAt = index => {
+                    const char = code[index];
+                    if (char === "'" || char === '"' || char === "`") return char;
+                    const entityQuote = code.slice(index).match(/^(?:&quot;|&#0*34;|&#x0*22;|&apos;|&#0*39;|&#x0*27;)/i);
+                    return entityQuote ? entityQuote[0] : null;
+                };
+
+                const slashLengthAt = index => {
+                    if (code[index] === "/") return 1;
+                    if (code[index] === "\\" && code[index + 1] === "/") return 2;
+                    const encodedSlash = code.slice(index).match(/^(?:&#0*47;|&#x0*2f;|&sol;|\\u002f)/i);
+                    return encodedSlash ? encodedSlash[0].length : 0;
+                };
+
+                for (let i = 0; i < code.length; i++) {
+                    const char = code[i];
+
+                    if (quote) {
+                        const quoteToken = quote.length > 1 && code.slice(i, i + quote.length).toLowerCase() === quote.toLowerCase();
+                        if (quoteToken) {
+                            result += code.slice(i, i + quote.length);
+                            i += quote.length - 1;
+                            quote = null;
+                            continue;
+                        }
+
+                        result += char;
+                        if (escaped) escaped = false;
+                        else if (char === "\\") escaped = true;
+                        else if (quote.length === 1 && char === quote) quote = null;
+                        continue;
+                    }
+
+                    const slashLength = slashLengthAt(i);
+                    const nextSlashLength = slashLength ? slashLengthAt(i + slashLength) : 0;
+
+                    if (slashLength && ((nextSlashLength && !cssOnly) || code[i + slashLength] === "*")) {
+                        let end;
+                        if (nextSlashLength && !cssOnly) {
+                            end = i + slashLength + nextSlashLength;
+                            while (end < code.length && code[end] !== "\n" && code[end] !== "\r") end++;
+                            end--;
+                        } else {
+                            let cursor = i + slashLength + 1;
+                            end = -1;
+                            while (cursor < code.length) {
+                                const closingSlashLength = slashLengthAt(cursor + 1);
+                                if (code[cursor] === "*" && closingSlashLength) {
+                                    end = cursor + closingSlashLength;
+                                    break;
+                                }
+                                cursor++;
+                            }
+                            if (end < 0) end = code.length - 1;
+                        }
+
+                        result += protect(code.slice(i, end + 1));
+                        i = end;
+                        continue;
+                    }
+
+                    if (!cssOnly && slashLength === 1) {
+                        const previousCode = code.slice(Math.max(0, i - 24), i).trimEnd();
+                        const previousWord = previousCode.match(/[\w$]+$/)?.[0] || "";
+                        const afterControlCondition = /\b(?:if|while|for|with|switch|catch)\s*\([^)]*\)\s*$/.test(previousCode);
+                        const canStartRegex =
+                            previousCode === "" ||
+                            /[=(,:;!?&|+\-*%^~[{<>]$/.test(previousCode) ||
+                            afterControlCondition ||
+                            /^(?:return|case|throw|typeof|void|delete|new|in|of|yield|await|else|do)$/.test(previousWord);
+
+                        if (canStartRegex && !/[a-z][a-z\d+.-]*:$/i.test(previousCode)) {
+                            let j = i + 1;
+                            let escapedRegex = false;
+                            let inCharacterClass = false;
+                            for (; j < code.length; j++) {
+                                const regexChar = code[j];
+                                if (escapedRegex) escapedRegex = false;
+                                else if (regexChar === "\\") escapedRegex = true;
+                                else if (regexChar === "[") inCharacterClass = true;
+                                else if (regexChar === "]") inCharacterClass = false;
+                                else if (regexChar === "/" && !inCharacterClass) {
+                                    j++;
+                                    while (j < code.length && /[a-z]/i.test(code[j])) j++;
+                                    break;
+                                } else if (regexChar === "\n" || regexChar === "\r") break;
+                            }
+                            if (j > i + 1 && code[j - 1] !== "\n" && code[j - 1] !== "\r") {
+                                result += code.slice(i, j);
+                                i = j - 1;
+                                continue;
+                            }
+                        }
+                    }
+
+                    const quoteToken = quoteTokenAt(i);
+                    if (quoteToken) {
+                        result += quoteToken;
+                        i += quoteToken.length - 1;
+                        quote = quoteToken;
+                        escaped = false;
+                        continue;
+                    }
+
+                    result += char;
                 }
 
-                if (end >= i) {
-                    const index = comments.push(source.slice(i, end + 1)) - 1;
-                    result += `__COMMENT_${index}__`;
-                    i = end;
-                    continue;
-                }
+                return result;
+            };
 
-                result += char;
-                if (quote) {
-                    if (escaped) escaped = false;
-                    else if (char === "\\") escaped = true;
-                    else if (char === quote) quote = null;
-                } else if (char === "'" || char === '"' || char === "`") {
-                    quote = char;
-                }
+            // HTML comments are comments regardless of the language in the element.
+            let protectedCode = source.replace(/<!--[\s\S]*?-->/g, protect);
+
+            // Scan JavaScript/CSS only inside their own elements, not ordinary HTML
+            // text where apostrophes such as "all'ora" are not quote delimiters.
+            protectedCode = protectedCode.replace(
+                /(<script\b[^>]*>)([\s\S]*?)(<\/script\s*>)/gi,
+                (match, open, body, close) => open + protectCodeComments(body) + close
+            );
+            protectedCode = protectedCode.replace(
+                /(&lt;script\b[\s\S]*?&gt;)([\s\S]*?)(&lt;\/script\s*&gt;)/gi,
+                (match, open, body, close) => open + protectCodeComments(body) + close
+            );
+            protectedCode = protectedCode.replace(
+                /(<style\b[^>]*>)([\s\S]*?)(<\/style\s*>)/gi,
+                (match, open, body, close) => open + protectCodeComments(body, true) + close
+            );
+            protectedCode = protectedCode.replace(
+                /(&lt;style\b[\s\S]*?&gt;)([\s\S]*?)(&lt;\/style\s*&gt;)/gi,
+                (match, open, body, close) => open + protectCodeComments(body, true) + close
+            );
+
+            // The input can itself be a JavaScript snippet rather than an HTML document.
+            const containsHtmlStructure = /<!doctype\b|<\/(?:[a-z][\w:-]*)\s*>|<(?:html|head|body|script|style)\b[^>]*>|&lt;!doctype\b|&lt;\/(?:[a-z][\w:-]*)\s*&gt;|&lt;(?:html|head|body|script|style)\b[\s\S]*?&gt;/i.test(protectedCode);
+            if (!containsHtmlStructure) {
+                protectedCode = protectCodeComments(protectedCode);
             }
 
-            return { code: result, comments };
+            return { code: protectedCode, comments };
         }
 
         //extract text from HTML
@@ -746,7 +824,6 @@ try {
             }
 
             const protectedParts = [];
-
             function protect(value) {
                 const index = protectedParts.push(value) - 1;
                 return `__PROTECTED_${index}__`;
@@ -781,18 +858,34 @@ try {
                 match => protect(match)
             );
 
-            code = code.replace(
-                /(&gt;)([\s\S]*?)(?=&lt;|$)/g,
-                (match, prefix, text) => {
-                    return prefix + translateExact(text);
-                }
-            );
+            const translateHtmlText = html => {
+                html = html.replace(
+                    /(&gt;)([\s\S]*?)(?=&lt;|$)/g,
+                    (match, prefix, text) => prefix + translateExact(text)
+                );
 
-            // Also translate visible text nodes when the HTML tags are not entity-encoded.
-            code = code.replace(
-                />([^<>]+)(?=<)/g,
-                (match, text) => ">" + translateExact(text)
-            );
+                // This matcher is intentionally applied only outside <script> blocks.
+                return html.replace(
+                    />([^<>]+)(?=<)/g,
+                    (match, text) => ">" + translateExact(text)
+                );
+            };
+
+            // Route markup and scripts separately so JS comparison operators do
+            // not become text boundaries. JS literals are handled by the quote pass below.
+            const scriptBlockPattern = /<script\b[^>]*>[\s\S]*?<\/script\s*>|&lt;script\b[\s\S]*?&lt;\/script\s*&gt;/gi;
+            let translatedCode = "";
+            let segmentStart = 0;
+            let scriptBlock;
+
+            while ((scriptBlock = scriptBlockPattern.exec(code)) !== null) {
+                translatedCode += translateHtmlText(code.slice(segmentStart, scriptBlock.index));
+                translatedCode += scriptBlock[0];
+                segmentStart = scriptBlockPattern.lastIndex;
+            }
+
+            translatedCode += translateHtmlText(code.slice(segmentStart));
+            code = translatedCode;
 
             code = code.replace(
                 /(&quot;)([\s\S]*?)(&quot;)|(&#39;)([\s\S]*?)(&#39;)/g,
