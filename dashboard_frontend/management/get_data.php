@@ -360,7 +360,15 @@ if(isset($_REQUEST['notBySession'])&&($_REQUEST['notBySession'] == "true"))
             case "getWidgetParamsNR":
                 $username = mysqli_real_escape_string($link, $_REQUEST['username']);
                 $widgetName = mysqli_real_escape_string($link, $_REQUEST['widgetName']);
-                $dashboardId = mysqli_real_escape_string($link, $_REQUEST['dashboardId']);
+                // unquoted in the query below: escaping is not enough, only an integer is accepted
+                $dashboardId = checkVarType($_REQUEST['dashboardId'] ?? '', "integer");
+                if ($dashboardId === false) {
+                    http_response_code(400);
+                    echo json_encode(['detail' => 'Ko']);
+                    break;
+                }
+                // Public API: the code is only for who can open the dashboard editor
+                $canReadCode = isset($_SESSION['loggedRole'], $_SESSION['loggedUsername']) && checkDashboardId($link, $dashboardId);
 
                 $query5 = "SELECT Config_widget_dashboard.*, Widgets.*, NodeRedInputs.*
                            FROM Config_widget_dashboard 
@@ -506,6 +514,9 @@ if(isset($_REQUEST['notBySession'])&&($_REQUEST['notBySession'] == "true"))
                     }
                 }
                 $widget_param = array_merge($widget_param, array("metrics_prop" => $metrics_tmp_w));
+                if (!$canReadCode) {
+                    unset($widget_param['code']);
+                }
                 unset($metrics_tmp_w);
 
                 mysqli_close($link);
@@ -863,7 +874,7 @@ else
 
                         if ($orgFlag != "all" && $orgFlag != "My org") {
                             //3) Reperimento elenco dashboard per cui è delegato chiamata ad api delegation
-                            $apiUrl = $personalDataApiBaseUrl . "/v2/username/" . rawurlencode($loggedUsername) . "/delegated?elementType=dashboardID&accessToken=" . $accessToken . "&sourceRequest=dashboardmanager";
+                            $apiUrl = $personalDataApiBaseUrl . "/v2/username/" . rawurlencode(rawurlencode($loggedUsername)) . "/delegated?elementType=dashboardID&accessToken=" . $accessToken . "&sourceRequest=dashboardmanager";
 
                             $options = array(
                                 'http' => array(

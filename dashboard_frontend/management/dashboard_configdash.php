@@ -173,7 +173,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['langSelectorVisible']
     <script src="../newGridster/dist/jquery.gridster.js" type="text/javascript" charset="utf-8"></script>-->
 
     <!-- CKEditor --> 
-    <script src="../js/ckeditor/ckeditor.js"></script>
+    <script src="../js/ckeditor/ckeditor.js?v=snap7"></script>
     <link rel="stylesheet" href="../js/ckeditor/skins/moono/editor.css">
     
      <!-- Filestyle -->

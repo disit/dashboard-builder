@@ -1,3 +1,44 @@
+<?php
+// Requested directly (not included by dashboard_configdash.php): code of the widget types that get_data.php does not send,
+// only for who can open the dashboard editor (same checks as dashboard_configdash.php)
+if (realpath($_SERVER['SCRIPT_FILENAME']) === __FILE__) {
+    include '../config.php';
+    require '../sso/autoload.php';
+    session_start();
+    checkSession('Manager');
+    error_reporting(E_ERROR);
+    header('Content-Type: application/json');
+    header('Cache-Control: no-store');
+    $dashId = $_GET['dashboardId'] ?? '';
+    $action = $_GET['action'] ?? '';
+    if (!in_array($action, ['getHiddenCode', 'getCodeBackup'], true) || !is_string($dashId) || !ctype_digit($dashId)) {
+        http_response_code(400);
+        exit(json_encode(['detail' => 'Ko']));
+    }
+    $link = mysqli_connect($host, $username, $password);
+    mysqli_select_db($link, $dbname);
+    $link->set_charset('utf8');
+    if (!checkDashboardId($link, $dashId)) {
+        http_response_code(403);
+        exit(json_encode(['detail' => 'Ko']));
+    }
+    $stmt = mysqli_prepare($link, "SELECT name_w, type_w, code, connections FROM Dashboard.Config_widget_dashboard WHERE id_dashboard = ? AND canceller IS NULL AND cancelDate IS NULL");
+    mysqli_stmt_bind_param($stmt, 'i', $dashId);
+    mysqli_stmt_execute($stmt);
+    $codes = [];
+    $widgets = [];
+    foreach (mysqli_stmt_get_result($stmt) as $row) {
+        $widgets[] = ['name' => $row['name_w'], 'type' => $row['type_w'], 'code' => $row['code'], 'connections' => $row['connections']];
+        if (shouldHideWidgetCodeInDashboardPayload($row['type_w'])) {
+            $codes[$row['name_w']] = $row['code'];
+        }
+    }
+    if ($action === 'getCodeBackup') {
+        exit(json_encode(['detail' => 'Ok', 'widgets' => $widgets]));
+    }
+    exit(json_encode(['detail' => 'Ok', 'codes' => (object)$codes]));
+}
+?>
 <link rel="stylesheet" href="../css/drawflow.min.css">
 <link rel="stylesheet" type="text/css" href="../css/editor.css" />
 
@@ -79,15 +120,72 @@
             cache: false,
             dataType: 'json',
             success: function (data) {
-                dashboard = data.dashboardWidgets;
-                dashboard = convertToEditorAPI(dashboard);
-                setTimeout(function(){
-                    importDashboard(dashboard, data.dashboardParams.drawFlowEditor)
-                },1000);
+                $.ajax({
+                    url: "../management/flowEditorCode.php",
+                    data: {action: "getHiddenCode", dashboardId: '<?= escapeForJS($_GET["dashboardId"]) ?>'},
+                    type: "GET",
+                    cache: false,
+                    dataType: 'json'
+                }).done(function (hidden) {
+                    revealHiddenCode(data.dashboardWidgets, hidden.codes || {});
+                }).always(function () {
+                    dashboard = convertToEditorAPI(data.dashboardWidgets);
+                    setTimeout(function(){
+                        importDashboard(dashboard, data.dashboardParams.drawFlowEditor);
+                        protectLossyWidgets(dashboard);
+                    },1000);
+                });
             },
             error: function (errorData) {
                 alert('Error');
             }
+        });
+    }
+
+    // CSBL code is stored encoded by this editor and by the code editor: decode it once on load, otherwise each save adds a layer
+    function decodeStoredCsbl(code) {
+        if (code.indexOf("//events_code_start") === -1 || /[<>]/.test(code) || !/&(lt|gt|amp|#60|#62|#38);/.test(code) || /&(?!(lt|gt|amp|quot|nbsp|#\d+);)/.test(code)) {
+            return code;
+        }
+        let area = document.createElement("textarea");
+        area.innerHTML = code;
+        return area.value;
+    }
+
+    // Only code this editor can rebuild without loss (one execute() in the CSBL format) is shown; the rest stays hidden and is not saved
+    function revealHiddenCode(widgets, codes) {
+        widgets.forEach(w => {
+            if (w.code !== undefined || !Object.prototype.hasOwnProperty.call(codes, w.name_w)) return;
+            let code = codes[w.name_w];
+            if (code === null || code === "") {
+                if (w.type_w !== "widgetExternalContent") w.code = null;
+                return;
+            }
+            let plain = decodeStoredCsbl(code).trim();
+            let table = /var connections\s*=([^;]*);/.exec(plain);
+            if (!/^function execute\s*\(\s*\)\s*\{/.test(plain) || !table
+                || plain.indexOf("//events_code_start") === -1 || !/\/\/events_code_end\s*\}$/.test(plain)) return;
+            try { JSON.parse(table[1]); } catch (e) { return; }
+            w.code = code;
+            w.code_revealed = true;
+        });
+    }
+
+    // true if every line of the stored code is still there, in order, in the code this editor would save (it drops code of events the widget type does not have)
+    function rebuildKeepsCode(stored, rebuilt) {
+        const table = /var connections\s*=([^;]*);/;
+        const lines = c => c.replace(table, "").split("\n").map(l => l.replace(/\s+/g, "").replace(/^}?(else)?(?=if\(e\.event==)/, "")).filter(l => !/^[{}]*(else)?[{}]*$/.test(l));
+        const connections = c => JSON.stringify(JSON.parse(table.exec(c)[1]));
+        let a = decodeStoredCsbl(stored), b = decodeStoredCsbl(rebuilt), i = 0, wanted = lines(a);
+        lines(b).forEach(l => { if (l === wanted[i]) i++; });
+        try { return i === wanted.length && connections(a) === connections(b); } catch (e) { return false; }
+    }
+
+    // Right after the import, before any edit: hidden types that would lose code are not saved
+    function protectLossyWidgets(widgets) {
+        exportDashboard(widgets).forEach(e => {
+            let w = widgets.find(x => x.widget_name === e.widget_name);
+            if (w && w.code_revealed && !rebuildKeepsCode(w.ck_editor, e.ck_editor)) w.code_hidden = true;
         });
     }
 
@@ -101,10 +199,13 @@
 
                 new_element.widget_name = dash_widget_list[i].name_w;
                 new_element.widget_type = dash_widget_list[i].type_w;
+                // get_data.php does not send the code of some widget types (key missing, not null): they must not be saved from here
+                new_element.code_hidden = dash_widget_list[i].code === undefined;
+                new_element.code_revealed = dash_widget_list[i].code_revealed === true;
 
                 if (dash_widget_list[i].code != null) {
                 //    if (dash_widget_list[i].connections == null && dash_widget_list[i].code.includes("var connections = ")) {
-                        new_element.ck_editor = dash_widget_list[i].code;
+                        new_element.ck_editor = decodeStoredCsbl(dash_widget_list[i].code);
                 //     } else {
                 //        new_element.ck_editor = insertSubstring(dash_widget_list[i].code, (dash_widget_list[i].connections.replace('\\[', '[')).replace('\\]', ']'), 'JSON.parse(param);\n\t');
                 //     }
@@ -153,7 +254,12 @@
                     alert('Error saving CSBL Flow (generic).');
                 }
             });
+            let notSaved = [];
             for (let i = 0; i < exit_dashboard.length; i++) {
+                if (dashboard.some(w => w.widget_name === exit_dashboard[i].widget_name && w.code_hidden)) {
+                    notSaved.push(exit_dashboard[i].widget_name);
+                    continue;
+                }
                 //let text = encodeHTMLEntities(exit_dashboard[i].ck_editor);
                 let connections = extractSubstring(exit_dashboard[i].ck_editor, "var connections = \\[", "\\];");
                 if (connections != null) {
@@ -188,7 +294,7 @@
                     }
                 });
             }
-            alert('CSBL saved!');
+            alert('CSBL saved!' + (notSaved.length ? '\n\nNot saved, because their code cannot be edited here (use More options instead):\n' + notSaved.join('\n') : ''));
             $('#flowEditor').modal('hide');
             location.reload();
         }
@@ -795,7 +901,8 @@
             //Object.keys(editor.drawflow.drawflow[module].data[id].data.events).forEach(ev_id =>{
                 if(splitted_ck_editor[ck_id].ev_name == editor.drawflow.drawflow[module].data[id].data.events[ev_id].ev_name){
                     editor.drawflow.drawflow[module].data[id].data.events[ev_id].code = splitted_ck_editor[ck_id].code;
-                    document.getElementById("code-"+id+"-"+ev_id).innerHTML = splitted_ck_editor[ck_id].code;
+                    // CSBL code is plain text here (innerHTML would turn a literal &lt; into <); code not in the CSBL format is still encoded
+                    document.getElementById("code-"+id+"-"+ev_id)[compatibilityFlag ? "textContent" : "innerHTML"] = splitted_ck_editor[ck_id].code;
                 }
             });
         });
