@@ -149,6 +149,28 @@ var <?= $_REQUEST['name_w'] ?>_loaded = false;
         var idYAxis = null;
         var code, connections = null;
 
+        function clsPlusOneHour(s) {  // U8: +1 hour as a date (23:xx -> 00:xx next day), same format as before
+            var m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2}))?/.exec(String(s));
+            if (!m) {
+                return s;
+            }
+            var d = new Date(Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4] + 1, +m[5], m[6] != null ? +m[6] : 0));
+            var out = d.toISOString().slice(0, 16);
+            return m[6] != null ? out + ':' + d.toISOString().slice(17, 19) : out;
+        }
+
+        function clsSkipDataLoad() {  // U6
+            return styleParameters != null && styleParameters.skipDataLoadM === "yes";
+        }
+
+        function clsShowSkipped() {  // U6: X without querying the saved rows
+            showWidgetContent(widgetName);
+            $("#<?= $_REQUEST['name_w'] ?>_chartContainer").hide();
+            $("#<?= $_REQUEST['name_w'] ?>_table").hide();
+            $('#<?= str_replace('.', '_', str_replace('-', '_', $_REQUEST['name_w'])) ?>_noDataAlertText').text("Unable to load data");
+            $('#<?= str_replace('.', '_', str_replace('-', '_', $_REQUEST['name_w'])) ?>_noDataAlert').show();
+        }
+
         function getWidgetCode(fallbackCode)
         {
             if (widgetCodeFromDb !== null && widgetCodeFromDb !== "null" && widgetCodeFromDb !== "") {
@@ -194,6 +216,7 @@ var <?= $_REQUEST['name_w'] ?>_loaded = false;
                 success: function(widgetData)
                 {
                     rowParameters = JSON.parse(widgetData.params.rowParameters);
+                    if (clsSkipDataLoad()) { clsShowSkipped(); return; }  // U6
                     populateWidget(true, timeRange, null, timeNavCount, null);
                 },
                 error: function(errorData)
@@ -579,10 +602,15 @@ var <?= $_REQUEST['name_w'] ?>_loaded = false;
                             }
                         }
                     }
+                    if (event.passedData != null && event.passedData.length > 0 && event.command != "resize"
+                        && event.passedData[0] != null && event.passedData[0].metricHighLevelType != 'Dynamic'
+                        && event.t1 != null && event.t2 != null && event.event !== "reset zoom") {
+                        sessionStorage.setItem(widgetName, JSON.stringify(rowParameters));  // U7: load the rows just passed
+                    }
                     //if(event.t1 != null && event.t2 != null){
                     if((event.t1 != null && event.t2 != null)&&((event.event !== "reset zoom"))){      //zoom nel caso dynamic, si popola il widget solo con i valori interni alla finestra temporale
                         var oldRowParam = JSON.parse(sessionStorage.getItem(widgetName))
-                        if(oldRowParam[0].metricHighLevelType == "Dynamic"){
+                        if(oldRowParam != null && oldRowParam[0] != null && oldRowParam[0].metricHighLevelType == "Dynamic"){  // U7: null-safe
                             var newRowParam = [];
                             for(var p in oldRowParam){
                                 newRowParam[p] = {};
@@ -4506,8 +4534,14 @@ var <?= $_REQUEST['name_w'] ?>_loaded = false;
                         rowParamLength = rowParameters.length;
                     }
                 }
-                if(t1 != null && t2 != null && JSON.parse(sessionStorage.getItem(widgetName))[0].metricHighLevelType != "Dynamic"){
-                    rowParameters = JSON.parse(sessionStorage.getItem(widgetName));
+                var clsSavedRows = JSON.parse(sessionStorage.getItem(widgetName));  // U7: null-safe
+                if (clsSavedRows != null && clsSavedRows.length != null && (clsSavedRows.length === 0 || clsSavedRows[0] == null)) {
+                    clsSavedRows = null;  // empty list: use the rows in memory
+                }
+                if(t1 != null && t2 != null && (clsSavedRows == null || clsSavedRows[0] == null || clsSavedRows[0].metricHighLevelType != "Dynamic")){
+                    if (clsSavedRows != null) {
+                        rowParameters = clsSavedRows;
+                    }
                     
                     if(rowParameters.length == undefined)   
                         rowParamLength = 1;
@@ -4516,18 +4550,8 @@ var <?= $_REQUEST['name_w'] ?>_loaded = false;
                     for(var i = 0; i < rowParamLength; i++){
                         aggregationGetData[i] = false;
                     }
-                    let hour1 = parseInt(t1.slice(11, 13)) + 1;
-                    let hour2 = parseInt(t2.slice(11, 13)) + 1;
-                    if (hour1 > 9) {
-                        t1 = t1.slice(0, 11) + hour1.toString() + t1.slice(13, 19);
-                    } else {
-                        t1 = t1.slice(0, 12) + hour1.toString() + t1.slice(13, 19);
-                    }
-                    if (hour2 > 9) {
-                        t2 = t2.slice(0, 11) + hour2.toString() + t2.slice(13, 19);
-                    } else {
-                        t2 = t2.slice(0, 12) + hour2.toString() + t2.slice(13, 19);
-                    }
+                    t1 = clsPlusOneHour(t1);  // U8
+                    t2 = clsPlusOneHour(t2);
                     for (var i = 0; i < rowParamLength; i++) {
                         if (rowParameters.length >= 1) {
                             dataOriginV = JSON.stringify(rowParameters[i]);
@@ -5535,7 +5559,9 @@ var <?= $_REQUEST['name_w'] ?>_loaded = false;
 
                         timeRange = widgetData.params.temporal_range_w;
                         var key = getQueryString()["entityId"];
-                        if (key == null) {
+                        if (clsSkipDataLoad()) {
+                            clsShowSkipped();  // U6
+                        } else if (key == null) {
                             populateWidget(true, timeRange, null, timeNavCount);
                         } else {
                             populateWidget(true, timeRange, null, timeNavCount, null, null, null, (styleParameters != null && styleParameters.showContentLoadM != null) ? styleParameters.showContentLoadM : null);
@@ -5545,7 +5571,9 @@ var <?= $_REQUEST['name_w'] ?>_loaded = false;
                 else
                 {
                     var key = getQueryString()["entityId"];
-                    if (key == null) {
+                    if (clsSkipDataLoad()) {
+                        clsShowSkipped();  // U6
+                    } else if (key == null) {
                         populateWidget(false, null, null, timeNavCount);
                     } else {
                         populateWidget(false, null, null, timeNavCount, null, null, null, (styleParameters != null && styleParameters.showContentLoadM != null) ? styleParameters.showContentLoadM : null);

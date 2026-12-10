@@ -3205,6 +3205,9 @@ try {
 			$styleParametersArrayM['calendarM'] = $calendarM;
             $styleParametersArrayM['showContentLoadM'] = $showContentLoadM;
             $styleParametersArrayM['exportM'] = $exportM;
+            if ($type_widget_m == "widgetCurvedLineSeries") {  // U6: Skip data load on open
+                $styleParametersArrayM['skipDataLoadM'] = (isset($_POST['skipDataLoadM']) && $_POST['skipDataLoadM'] === 'yes') ? 'yes' : 'no';
+            }
 
             if(isset($_POST['deviceLabelsM_0'])&&($_POST['deviceLabelsM_0']!=""))
             {

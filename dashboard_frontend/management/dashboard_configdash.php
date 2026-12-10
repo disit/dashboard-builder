@@ -29871,6 +29871,21 @@ $('#dashboardEditHeaderMenu').on('click', '.langSelectorVisibility', function ()
                                         //Secondary y-axis
                                         newFormRow = $('<div class="row"></div>');
                                         $("#specificParamsM").append(newFormRow);
+                                        // U6: Skip data load on open (CurvedLineSeries only, styleParameters.skipDataLoadM)
+                                        if ($('#select-widget-m').val() == "widgetCurvedLineSeries") {
+                                            newLabel = $('<label for="skipDataLoadM" class="col-md-1 control-label"><?php echo _("Skip Data Load on Open"); ?></label>');
+                                            newInnerDiv = $('<div class="col-md-1"></div>');
+                                            newSelect = $('<select class="form-control" id="skipDataLoadM" name="skipDataLoadM">');
+                                            newSelect.append('<option value="no"><?php echo _("No"); ?></option>');
+                                            newSelect.append('<option value="yes"><?php echo _("Yes"); ?></option>');
+                                            newSelect.val((styleParameters != null && styleParameters.skipDataLoadM === "yes") ? "yes" : "no");
+                                            newInnerDiv.append(newSelect);
+                                            newFormRow.append(newLabel);
+                                            newFormRow.append(newInnerDiv);
+                                            newLabel.show();
+                                            newInnerDiv.show();
+                                            newSelect.show();
+                                        }
                                         newLabel = $('<label for="secondaryYAxisM" class="col-md-1 control-label"><?php echo _("Secondary Y-Axis"); ?></label>');
                                         newInnerDiv = $('<div class="col-md-1" id="secondaryYAxisMDiv"></div>');
                                         newSelect = $('<select class="form-control" id="secondaryYAxisM" name="secondaryYAxisM"></select>');
