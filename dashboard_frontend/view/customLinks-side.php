@@ -37,10 +37,46 @@ if (!function_exists('customLinksBuildMenu')) {
         return in_array(strtolower($parts['scheme']), $schemes, true);
     }
 
+    // Rebuilds "scheme://host[:port]/path" in a comparable form: lowercase scheme and host,
+    // leading "www." removed, default port (80/443) removed. Query and fragment are dropped.
+    // Returns null when the URL has no scheme or host.
+    function customLinksNormalizeUrl(string $url): ?string
+    {
+        $parts = parse_url(trim($url));
+        if ($parts === false || empty($parts['scheme']) || empty($parts['host'])) {
+            return null;
+        }
+
+        $scheme = strtolower($parts['scheme']);
+        $host = strtolower($parts['host']);
+        if (strncmp($host, "www.", 4) === 0) {
+            $host = substr($host, 4);
+        }
+        $port = $parts['port'] ?? null;
+        $isDefaultPort = ($scheme === "https" && $port === 443) || ($scheme === "http" && $port === 80);
+        $portPart = $port !== null && !$isDefaultPort ? ":$port" : "";
+
+        return "$scheme://$host$portPart" . ($parts['path'] ?? "");
+    }
+
+    // A dashboard link starts with "$ssoEndpoint/dashboardSmartCity/view" (host compared without case and with optional "www.")
+    // and has "iddasboard" as a first-level query parameter.
+    // A URL that only contains a dashboard URL inside another parameter (e.g. logout.php?thenLoginTo=...) is not a dashboard link.
     function customLinksIsDashboardLink(string $url, string $ssoEndpoint): bool
     {
-        $baseHost = "$ssoEndpoint/dashboardSmartCity/view";
-        return strpos($url, $baseHost) !== false && strpos($url, "iddasboard=") !== false;
+        $normalizedUrl = customLinksNormalizeUrl($url);
+        $normalizedEndpoint = customLinksNormalizeUrl($ssoEndpoint);
+        if ($normalizedUrl === null || $normalizedEndpoint === null) {
+            return false;
+        }
+
+        $basePrefix = rtrim($normalizedEndpoint, "/") . "/dashboardSmartCity/view";
+        if (strncmp($normalizedUrl, $basePrefix, strlen($basePrefix)) !== 0) {
+            return false;
+        }
+
+        parse_str((string)parse_url($url, PHP_URL_QUERY), $query);
+        return array_key_exists("iddasboard", $query);
     }
 
     function customLinksCanShow(string $url, $ignoreDelegation, bool $isRootAdmin, array $visibleDashboardsIds, string $ssoEndpoint): bool
