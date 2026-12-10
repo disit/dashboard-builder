@@ -777,7 +777,7 @@ $lastUsedColors = null;
             //$('#web').val();
             ////////////////////////
             if (role_session_active === 'RootAdmin') {
-                  $('#admin_report_config').html('<div class="panel panel-default"><div class="panel-heading"><?= _("Define Report"); ?></div><div class="panel-body"><input type="text" id="job" style="display:none;"></input><label for="activation"><?=_("Activation:")?></label><input id="activation" type="checkbox"></br><label for="periods"><?= _("Periodicity:")?></label><select id="periods"><option value="undefined"></option><option value="monthly"><?= _("Monthly")?></option><option value="quarterly"><?= _("Quarterly")?></option>'+hour_option+'</select></div><div class="panel-footer"><button class="btn btn-primary" role="button" id="modify_report" style="margin-right: 10px;"><?= _("Confirm")?></button></div></div>');
+                  $('#admin_report_config').html('<div class="panel panel-default"><div class="panel-heading"><?= _("Define Report"); ?></div><div class="panel-body"><input type="text" id="job" style="display:none;"></input><label for="activation"><?=_("Activation:")?></label><input id="activation" type="checkbox"></br><label for="periods"><?= _("Periodicity:")?></label><select id="periods"><option value="undefined"></option><option value="monthly"><?= _("Monthly")?></option><option value="quarterly"><?= _("Quarterly")?></option>'+hour_option+'</select></br><label for="report_lang"><?= _("Language:")?></label> <select id="report_lang"><option value="en">English</option><option value="el">&#917;&#955;&#955;&#951;&#957;&#953;&#954;&#940;</option></select></div><div class="panel-footer"><button class="btn btn-primary" role="button" id="modify_report" style="margin-right: 10px;"><?= _("Confirm")?></button></div></div>');
              }else{
                  $('#admin_report_config').empty();
              }
@@ -1595,6 +1595,7 @@ $.ajax({
                         console.log(value.job);
                         //
                         var link = value.link;
+                        $('#report_lang').val(value.lang === 'el' ? 'el' : 'en');
                         //
                         if (value.status === "Yes"){
 						//$('#report_link').html('<button type="button" id="button_link" class="btn btn-primary">Download Report</button>');
@@ -1660,6 +1661,7 @@ $(document).on('click', '#modify_report', function () {
                         activation: activation,
                         periods: periods,
                         service: complete_string,
+                        lang: $('#report_lang').val() || 'en',
                         jobs: jobs
                     },
                     success: function (data) {

@@ -41,6 +41,52 @@ $report_auth = ACLAPI_check_auth(["auth_name" =>"Report Manager",
 $report_authorized = (isset($report_auth['authorized']) && $report_auth['authorized'] === true);
 $auth_result = json_encode($report_auth);
 
+// Jasper answers some endpoints in XML and others (e.g. rest_v2/jobs/{id}) in JSON: accept both.
+function report_decode($body) {
+    if (!is_string($body) || $body === '') {
+        return [];
+    }
+    $data = json_decode($body, true);
+    if (is_array($data)) {
+        // JSON job details keep the trigger under "trigger"; the XML form has it at the top level.
+        if (isset($data['trigger']) && is_array($data['trigger'])) {
+            $data = array_merge($data['trigger'], $data);
+        }
+        return $data;
+    }
+    $xml = @simplexml_load_string($body);
+    return $xml === false ? [] : json_decode(json_encode($xml), true);
+}
+
+// Value of one report parameter in a job read from rest_v2/jobs/{id}.
+function report_job_param($details, $key) {
+    $values = $details['source']['parameters']['parameterValues'] ?? [];
+    if (isset($values[$key])) {
+        // JSON form: {"unique_id": ["..."], "lang": ["el"]}
+        $value = $values[$key];
+        $value = is_array($value) ? reset($value) : $value;
+        return is_string($value) ? $value : null;
+    }
+    // XML form: <entry><key>unique_id</key><value>...</value></entry>
+    $entries = $details['source']['parameters']['parameterValues']['entry'] ?? [];
+    if (isset($entries['key'])) {
+        $entries = [$entries];
+    }
+    foreach ($entries as $entry) {
+        if (($entry['key'] ?? null) === $key) {
+            $value = $entry['value'] ?? null;
+            if (is_array($value)) {
+                $value = $value['item'] ?? null;
+                if (is_array($value)) {
+                    $value = reset($value);
+                }
+            }
+            return is_string($value) ? $value : null;
+        }
+    }
+    return null;
+}
+
 if (isset($_SESSION['loggedRole'])) {
     $role_session_active = $_SESSION['loggedRole'];
 
@@ -69,9 +115,7 @@ if (isset($_SESSION['loggedRole'])) {
             $result = curl_exec($ch);
             curl_close($ch);
         
-            $xml = simplexml_load_string($result);
-            $json = json_encode($xml);
-            $array0 = json_decode($json, true);
+            $array0 = report_decode($result);
             $rawJobs = $array0['jobsummary'] ?? [];
 			$jobs = isset($rawJobs[0]) ? $rawJobs : [$rawJobs];
             // Find the job with matching label
@@ -97,15 +141,10 @@ if (isset($_SESSION['loggedRole'])) {
                     $jobDetails = curl_exec($ch);
                     curl_close($ch);
 
-                    $xmlJob = simplexml_load_string($jobDetails);
-                    $jsonJob = json_encode($xmlJob);
-                    $details = json_decode($jsonJob, true);
+                    $details = report_decode($jobDetails);
 
                     // Check parameter match
-                    $param = $details['source']['parameters']['parameterValues']['entry']['value'] ?? null;
-                    if (is_array($param)) {
-                        $param = $param['item'] ?? null;
-                    }
+                    $param = report_job_param($details, 'unique_id');
 
                     if ($param === $service) {
                         $targetJob = $job;
@@ -118,7 +157,8 @@ if (isset($_SESSION['loggedRole'])) {
                 'period' => 'No',
                 'folder' => '',
                 'link' => '',
-                'job' => 0
+                'job' => 0,
+                'lang' => 'en'
             ];
         
             if ($targetJob) {
@@ -137,9 +177,8 @@ if (isset($_SESSION['loggedRole'])) {
                 $jobDetails = curl_exec($ch);
                 curl_close($ch);
         
-                $xml = simplexml_load_string($jobDetails);
-                $json = json_encode($xml);
-                $details = json_decode($json, true);
+                $details = report_decode($jobDetails);
+                $report_activated['lang'] = report_job_param($details, 'lang') === 'el' ? 'el' : 'en';
         
                 // Extract trigger info
                 if (isset($details['simpleTrigger'])) {
@@ -184,9 +223,7 @@ if (isset($_SESSION['loggedRole'])) {
                 $resResult = curl_exec($ch);
                 curl_close($ch);
         
-                $xml = simplexml_load_string($resResult);
-                $json = json_encode($xml);
-                $resources = json_decode($json, true);
+                $resources = report_decode($resResult);
         
                 
                 $resourceList = $resources['resourceLookup'] ?? [];
@@ -217,6 +254,9 @@ if (isset($_SESSION['loggedRole'])) {
                     $periods = "monthly";
                 }
                 $service = $_REQUEST['service'];
+                // Report language: "en" (default) or "el" (Greek labels and logos).
+                $lang = (($_REQUEST['lang'] ?? 'en') === 'el') ? 'el' : 'en';
+                $report['lang'] = $lang;
                 $httpcode = '';
                 $report['activation'] = ($activation);
                 $report['period'] = ($periods);
@@ -282,6 +322,7 @@ if (isset($_SESSION['loggedRole'])) {
                 $source_data['parameters'] = array(); 
                 //$source_data['parameters']['parameterValues'] = "";
                 $source_data['parameters']['parameterValues']['unique_id'][0] = $service;
+                $source_data['parameters']['parameterValues']['lang'][0] = $lang;
 //
                 $json_source = json_encode($source_data);
 //
@@ -380,7 +421,7 @@ if (isset($_SESSION['loggedRole'])) {
                         $code = $job;
                         //
                         $ch01 = curl_init();
-                        $url02 = $report_server . '/rest_v2/jobs?id=' . $code;
+                        $url02 = $report_server . '/rest_v2/jobs/' . intval($code);
                         curl_setopt($ch01, CURLOPT_URL, $url02);
                         curl_setopt($ch01, CURLOPT_RETURNTRANSFER, 1);
                         curl_setopt($ch01, CURLOPT_CUSTOMREQUEST, "DELETE");
@@ -431,7 +472,7 @@ if (isset($_SESSION['loggedRole'])) {
                         $code = $job;
                         //
                         $ch1 = curl_init();
-                        $url2 = $report_server . '/rest_v2/jobs?id=' . $code;
+                        $url2 = $report_server . '/rest_v2/jobs/' . intval($code);
                         curl_setopt($ch1, CURLOPT_URL, $url2);
                         curl_setopt($ch1, CURLOPT_RETURNTRANSFER, 1);
                         curl_setopt($ch1, CURLOPT_CUSTOMREQUEST, "DELETE");

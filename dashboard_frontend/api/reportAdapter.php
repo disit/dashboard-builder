@@ -52,6 +52,14 @@ if (isset($_REQUEST['toTime'])){
 $data_api = $base_url.$fromTime.''.$toTime.''.$valueName.''. $key;
 //echo($data_api);
 $result=file_get_contents($data_api);
+// No observations in the requested window: ServiceMap returns "realtime": {}.
+// Answer with an empty data set instead of a 502 so reports render empty.
+$dashboardProbe = is_string($result) ? json_decode($result, true) : null;
+if (is_array($dashboardProbe) && array_key_exists('realtime', $dashboardProbe) && $dashboardProbe['realtime'] === []) {
+    echo json_encode(['data' => [], 'input' => '', 'user' => null]);
+    if (ob_get_level() > $dashboardOutputLevel) ob_end_flush();
+    exit;
+}
 $data = dashboardDecodeServiceJson($result, true, [['realtime','head','vars'],['realtime','results','bindings']]);
 //print_r($data);
 // $result_data['data']['results']=$data['Sensor']['features'][0]['properties'];
