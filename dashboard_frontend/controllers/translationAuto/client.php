@@ -23,7 +23,7 @@ function logFailure($stage,\Throwable $error,array $context=[]) {
             'worker_launcher_unavailable worker_php_binary_unavailable worker_launch_failed invalid_worker_context invalid_worker_launch '.
             'manual_translation_start_failed authenticated_manual_launch_required worker_lock_lost worker_interrupted database_fetch_failed '.
             'dashboard_configuration_missing invalid_translation_boolean invalid_translation_auth_mode invalid_translation_endpoint '.
-            'invalid_translation_glossary invalid_translation_limit inconsistent_translation_limits invalid_translation_configuration '.
+            'invalid_translation_glossary invalid_translation_limit inconsistent_translation_limits invalid_translation_configuration invalid_translation_api_url '.
             'invalid_completion invalid_output_json invalid_output_ids missing_output_ids item_token_budget_exceeded '.
             'invalid_request request_too_large invalid_languages automatic_translation_disabled_or_invalid_action invalid_retry_ids worker_running run_reserved');
         $code=$error->getMessage();

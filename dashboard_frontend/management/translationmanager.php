@@ -440,9 +440,10 @@ $lastUsedColors = null;
                             <th>Reference Text</th>
                             <th>Language</th>
                             <th>Translated Text</th>
+                            <th class="all"><button type="button" class="btn btn-warning btn-sm" id="translation-auto-selected" disabled>Translate</button></th>
                             <th>Edit</th> 
                             <th>Null</th> 
-                            <th>Delete</th> 
+                            <th class="dictionary-delete">Delete</th>
                         </tr>
                     </thead>
                     <tbody>
@@ -754,59 +755,11 @@ $lastUsedColors = null;
 
     </div>
     <!-- -->
+    <script src="../js/translationDictionaryTable.js?v=<?= (int)filemtime(__DIR__.'/../js/translationDictionaryTable.js') ?>"></script>
     <script type='text/javascript'>
         //***//
         $(document).ready(function () {
-            $.ajax({
-                async: true,
-                type: 'GET',
-                url: 'translatemenu.php',
-                data: {
-                    action: 'get_data'
-                            //lang: lang
-                },
-                success: function (data) {
-                    //console.log(data);
-                    //var edit_button = "";
-
-                    var results = JSON.parse(data);
-                    console.log(results);
-                    var lun = results.length;
-                    console.log(lun);
-                    for (var i = 0; i < lun; i++) {
-                        var id_ed = results[i]['id'];
-                        var menuText_ed = results[i]['menuText'];
-                        var language_ed = results[i]['language'];
-                        var translatedText_ed = results[i]['translatedText'];
-                        //
-                        var button_edit = '<button type="button" class="editDashBtn edit_file" data-target="#" data-toggle="modal" value="' + results[i]['id'] + '" onclick=\'function_edit("' + id_ed + '")\'>EDIT</button> ';
-                        var button_null = '<button type="button" class="viewDashBtn edit_file" data-target="#" value="' + results[i]['id'] + '" onclick=\'function_null(this, "' + id_ed + '")\'>NULL</button> ';
-                        var button_delete = '<button type="button" class="delDashBtn edit_file" data-target="#" value="' + results[i]['id'] + '" onclick=\'function_delete(this, "' + id_ed + '")\'>DELETE</button> ';
-                        $('#value_table tbody').append('<tr><td id=' + results[i]['id'] + '>' + results[i]['id'] + '</td><td>' + results[i]['menuText'] + '</td><td>' + results[i]['language'] + '</td><td class="' + (results[i]['translatedText'] === null ? 'null-value' : '') + '">' + results[i]['translatedText'] + '</td><td>' + button_edit + '</td><td>' + button_null + '</td><td>' + button_delete + '</td></tr>');
-                    }
-                    //////////////
-                    var table = $('#value_table').DataTable({
-                        "searching": true,
-                        "paging": true,
-                        "ordering": true,
-                        "info": false,
-                        "responsive": true,
-                        "lengthMenu": [5, 10, 20, 50],
-                        "iDisplayLength": 20,
-                        "pagingType": "full_numbers",
-                        "dom": '<"pull-left"l><"pull-right"f>tip',
-                        "language": {"paginate": {
-                                "first": "First",
-                                "last": "Last",
-                                "next": "Next >>",
-                                "previous": "<< Prev"
-                            },
-                            "lengthMenu": "Show	_MENU_ ",
-                        }
-                    });
-                    ////////////////
-                }
-            });
+            translationDictionaryTable.load('');
 
             ////////////////*************//////////
             //Add element create_rule
@@ -1042,22 +995,23 @@ $lastUsedColors = null;
                     id_element: id
                 },
                 success: function (data){
-                    //svn commit console.log(data);
+                    if (String(data).trim() !== 'Deleted entry #' + id) {
+                        alert('Could not confirm deletion. Refresh the dictionary to check the row.');
+                        return;
+                    }
+                    translationDictionaryTable.deselect(id);
+                    translationDictionaryTable.row(id).remove().draw(false);
                 },
                 error: function (e) {
                     alert(`Error during element deletion, ${e}`);
                 }
             });
-
-            //refresh the view
-            const table = $('#value_table').DataTable();
-            table.row($(button).closest('tr')).remove().draw(false);
         }
 
         function function_null(button, id) {
             //write on db the null
-            const row = $(button).closest('tr');
-            const cells = row.find('td');
+            const record = translationDictionaryTable.row(id).data();
+            if (!record) return;
             $.ajax({
                 async: true,
                 type: 'POST',
@@ -1065,18 +1019,18 @@ $lastUsedColors = null;
                 data: {
                     action: 'edit',
                     id_element: id,
-                    reference: cells.eq(1).text(),
-                    icon_e: cells.eq(2).text()
+                    reference: record.menuText,
+                    icon_e: record.language
                 },
                 success: function (data){
-                    console.log(`Element nullified successfully, ${data}`);
+                    if (String(data).trim() !== '') { alert('Could not confirm the update.'); return; }
+                    translationDictionaryTable.applyResults([Number(id)], [Object.assign({}, record, {translatedText: null})], false);
                 },
                 error: function (e) {
                     alert(`Error during element nullification, ${e}`);
                 }
             });
-            //render in table
-            cells.eq(3).text('null').addClass('null-value');
+
         }
 
         function function_edit(id) {
@@ -1130,58 +1084,7 @@ $lastUsedColors = null;
             }
 
             //
-            $('#value_table tbody').empty();
-            $('#value_table').DataTable().clear().destroy();
-            $.ajax({
-                async: true,
-                type: 'GET',
-                url: 'translatemenu.php',
-                data: {
-                    action: 'get_data',
-                    lang: lang
-                },
-                success: function (data) {
-                    //console.log(data);
-                    //var edit_button = "";
-
-                    var results = JSON.parse(data);
-                    console.log(results);
-                    var lun = results.length;
-                    console.log(lun);
-                    for (var i = 0; i < lun; i++) {
-                        var id_ed = results[i]['id'];
-                        var menuText_ed = results[i]['menuText'];
-                        var language_ed = results[i]['language'];
-                        var translatedText_ed = results[i]['translatedText'];
-                        //
-                        var button_edit = '<button type="button" class="editDashBtn edit_file" data-target="#" data-toggle="modal" value="' + results[i]['id'] + '" onclick=\'function_edit("' + id_ed + '")\'>EDIT</button> ';
-                        var button_null = '<button type="button" class="viewDashBtn edit_file" data-target="#" value="' + results[i]['id'] + '" onclick=\'function_null(this, "' + id_ed + '")\'>NULL</button> ';
-                        var button_delete = '<button type="button" class="delDashBtn edit_file" data-target="#" value="' + results[i]['id'] + '" onclick=\'function_delete(this, "' + id_ed + '")\'>DELETE</button> ';
-                        $('#value_table tbody').append('<tr><td id=' + results[i]['id'] + '>' + results[i]['id'] + '</td><td>' + results[i]['menuText'] + '</td><td>' + results[i]['language'] + '</td><td class="' + (results[i]['translatedText'] === null ? 'null-value' : '') + '">' + results[i]['translatedText'] + '</td><td>' + button_edit + '</td><td>' + button_null + '</td><td>' + button_delete + '</td></tr>');
-                    }
-                    //////////////
-                    var table = $('#value_table').DataTable({
-                        "searching": true,
-                        "paging": true,
-                        "ordering": true,
-                        "info": false,
-                        "responsive": true,
-                        "lengthMenu": [5, 10, 20, 50],
-                        "iDisplayLength": 20,
-                        "pagingType": "full_numbers",
-                        "dom": '<"pull-left"l><"pull-right"f>tip',
-                        "language": {"paginate": {
-                                "first": "First",
-                                "last": "Last",
-                                "next": "Next >>",
-                                "previous": "<< Prev"
-                            },
-                            "lengthMenu": "Show	_MENU_ ",
-                        }
-                    });
-                    ////////////////
-                }
-            });
+            translationDictionaryTable.load(lang);
         }
         /////
     </script>

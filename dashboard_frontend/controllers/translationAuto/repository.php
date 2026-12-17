@@ -5,6 +5,11 @@ require_once dirname(__DIR__).'/translationRegistration.php';
 
 class Repository
 {
+    // A selected run fingerprints the source and the destination as they were at launch.
+    // The marker distinguishes SQL NULL from every string, including '' and 'null'.
+    private const SELECTED_HASH_SQL = "SHA2(CONCAT(?,CHAR(0),CONVERT(m.menuText USING utf8mb4),
+        CHAR(0),CONVERT(m.language USING utf8mb4),CHAR(0),
+        IFNULL(CONCAT('T',CONVERT(m.translatedText USING utf8mb4)),'N')),256)";
     private $link;
     private $base;
     private $config;
@@ -64,19 +69,80 @@ class Repository
         return $run['status']==='queued' && (int)$this->query('SELECT COALESCE(launch_at,created_at)>UTC_TIMESTAMP()-INTERVAL 30 SECOND AS pending FROM translation_auto_runs WHERE id=?',[$run['id']])[0]['pending']===1;
     }
     public function claimManualLaunch($user,$mode,array $languages,array $config,$key){
+        return $this->claimLaunch($user,$mode,$languages,$config,$key,null);
+    }
+    public function claimSelectedLaunch($user,array $ids,array $config,$key){
+        return $this->claimLaunch($user,'apply',[],$config,$key,$ids);
+    }
+    private function claimLaunch($user,$mode,array $languages,array $config,$key,?array $ids){
         $lock='Dashboard.multilanguage.autotranslate.worker.v1';
         if((int)$this->query('SELECT GET_LOCK(?,0) AS acquired',[$lock])[0]['acquired']!==1)return ['busy'=>true,'run'=>$this->active()];
         try{
             $old=$this->query('SELECT * FROM translation_auto_runs WHERE request_key=? OR launch_request_key=?',[$key,$key]);
             if($old)return ['busy'=>true,'run'=>$old[0]];
             $run=$this->active();$resumed=$run!==null;
-            if($run && $this->startupPending($run))return ['busy'=>true,'run'=>$run];
+            if($run && ($ids!==null || $this->startupPending($run)))return ['busy'=>true,'run'=>$run];
+            if($ids!==null){
+                $run=$this->reserveSelection($user,$config,$key,$ids);
+                if($run['active_slot']===null)return ['busy'=>false,'run'=>$run,'empty_selection'=>true];
+            }
             if(!$run)$run=$this->reserve('manual',$user,$mode,$languages,$config,$key)['run'];
             $secret=bin2hex(random_bytes(32));
             // Record the launch's authentication source in the existing origin field, including resumes.
             $this->query("UPDATE translation_auto_runs SET origin=?,status='queued',launch_hash=?,launch_at=UTC_TIMESTAMP(),started_by=?,launch_request_key=?,error_code=NULL WHERE id=? AND active_slot=1",[$config['auth_mode'] ?? 'session',hash('sha256',$secret),$user,$key,$run['id']]);
             return ['busy'=>false,'run'=>$this->run($run['id']),'launch_secret'=>$secret,'resumed'=>$resumed];
         }finally{$this->query('SELECT RELEASE_LOCK(?)',[$lock]);}
+    }
+    // Commit the run and its exact worklist together. A resumed worker must never
+    // fall back to scanning the whole dictionary, even after a failed launch.
+    private function reserveSelection($user,array $config,$key,array $ids){
+        $targets=languageMap($this->base['localizations'],true);
+        mysqli_begin_transaction($this->link);
+        try{
+            $reserved=$this->reserve('manual',$user,'selected',[],$config,$key);
+            if($reserved['busy'])throw new \RuntimeException('translation_run_conflict');
+            $runId=$reserved['run']['id'];
+            // Copy labels inside MySQL. Even long TEXT values never travel in an INSERT packet.
+            if($targets){
+                $cases=[];$parameters=[];
+                foreach($targets as $normalized=>$canonical){
+                    $cases[]='WHEN ? THEN ?';
+                    array_push($parameters,$normalized,$canonical);
+                }
+                $target='CASE LOWER(TRIM(m.language)) '.implode(' ',$cases).' END';
+                foreach(array_chunk($ids,250) as $chunk){
+                    $marks=implode(',',array_fill(0,count($chunk),'?'));
+                    $this->query("INSERT INTO translation_auto_items
+                        (run_id,translation_id,menu_text,source_language,target_language,source_hash,updated_at)
+                        SELECT ?,m.id,m.menuText,m.language,$target AS canonical,
+                           ".self::SELECTED_HASH_SQL.",UTC_TIMESTAMP()
+                        FROM multilanguage m WHERE m.id IN ($marks) AND m.menuText IS NOT NULL
+                        HAVING canonical IS NOT NULL",
+                        array_merge([$runId],$parameters,[POLICY_VERSION],$chunk));
+                }
+            }
+            $languages=array_column($this->query('SELECT DISTINCT LOWER(target_language) AS lang FROM translation_auto_items WHERE run_id=?',[$runId]),'lang');
+            $this->query('UPDATE translation_auto_runs SET initialized=1,languages_json=? WHERE id=?',[json_encode($languages),$runId]);
+            if(!$languages)$this->finish($runId);
+            mysqli_commit($this->link);
+            return $this->run($runId);
+        }catch(\Throwable $e){mysqli_rollback($this->link);throw $e;}
+    }
+    public function selectionResults($key,array $ids){
+        $runs=$this->query('SELECT id,active_slot FROM translation_auto_runs WHERE request_key=?',[$key]);
+        $run=$runs[0] ?? null;
+        if($run && $run['active_slot']!==null)return ['active'=>true,'run_id'=>(int)$run['id']];
+        $rows=[];
+        foreach(array_chunk($ids,250) as $chunk){
+            $marks=implode(',',array_fill(0,count($chunk),'?'));
+            $page=$this->query("SELECT m.id,m.menuText,m.language,m.translatedText,i.status,i.error_code
+                FROM multilanguage m LEFT JOIN translation_auto_items i ON i.translation_id=m.id AND i.run_id=?
+                WHERE m.id IN ($marks)",array_merge([$run['id'] ?? 0],$chunk));
+            foreach($page as $row)$rows[]=$row;
+        }
+        // Deleted dictionary rows still count towards the original worklist.
+        $queued=$run?(int)$this->query('SELECT COUNT(*) AS n FROM translation_auto_items WHERE run_id=?',[$run['id']])[0]['n']:0;
+        return ['active'=>false,'run_id'=>$run?(int)$run['id']:null,'queued'=>$queued,'rows'=>$rows];
     }
     public function consumeLaunch($id,$secret,$user){
         if(!is_string($secret) || !preg_match('/^[a-f0-9]{64}$/D',$secret))throw new \RuntimeException('invalid_worker_launch');
@@ -189,9 +255,11 @@ class Repository
     public function items($id) {
         // Also exclude NULL targets queued under an older policy or changed since selection.
         $this->query("UPDATE translation_auto_items i JOIN multilanguage m ON m.id=i.translation_id
+            JOIN translation_auto_runs r ON r.id=i.run_id AND r.mode<>'selected'
             SET i.status='skipped_changed',i.error_code='null_translation_excluded',i.updated_at=UTC_TIMESTAMP()
             WHERE i.run_id=? AND i.status IN ('pending','generated') AND m.translatedText IS NULL",[$id]);
-        return $this->query("SELECT * FROM translation_auto_items WHERE run_id=? AND status IN ('pending','generated') ORDER BY target_language,id",[$id]);
+        return $this->query("SELECT i.*,r.mode AS run_mode,r.policy_version FROM translation_auto_items i
+            JOIN translation_auto_runs r ON r.id=i.run_id WHERE i.run_id=? AND i.status IN ('pending','generated') ORDER BY i.target_language,i.id",[$id]);
     }
     public function proposal($id,$text,$status,$error=null) {
         $this->query('UPDATE translation_auto_items SET proposed_text=?,status=?,error_code=?,updated_at=UTC_TIMESTAMP() WHERE id=?',[$text,$status,$error,$id]);
@@ -218,6 +286,8 @@ class Repository
         return $changed;
     }
     public function peers(array $item) {
+        // Explicit retranslation asks the model for a fresh result, even if a duplicate label is already translated.
+        if(($item['run_mode'] ?? '')==='selected')return [];
         $rows=$this->query("SELECT translatedText FROM multilanguage WHERE BINARY menuText=BINARY ? AND LOWER(TRIM(language))=LOWER(TRIM(?)) AND translatedText IS NOT NULL AND TRIM(translatedText)<>''",[$item['menu_text'],$item['source_language']]);
         $values=[];foreach($rows as $row)$values[$row['translatedText']]=true;
         return array_keys($values);
@@ -228,6 +298,16 @@ class Repository
             $current=$rows[0] ?? null;
             if(!$current || $current['menuText']!==$item['menu_text'] || $current['language']!==$item['source_language'])
                 return $this->mark($item['id'],'skipped_changed');
+            if(($item['run_mode'] ?? '')==='selected'){
+                $proposal=$item['proposed_text'];
+                if(!validateTranslation($item['menu_text'],$proposal,$this->config))return $this->mark($item['id'],'review','invalid_translation');
+                // A restarted worker may already have written this proposal before recording its status.
+                if($current['translatedText']===$proposal)return $this->mark($item['id'],'applied');
+                $changed=$this->query("UPDATE multilanguage m SET translatedText=? WHERE m.id=? AND BINARY m.menuText=BINARY ?
+                    AND BINARY m.language=BINARY ? AND ".self::SELECTED_HASH_SQL."=?",
+                    [$proposal,$item['translation_id'],$item['menu_text'],$item['source_language'],$item['policy_version'],$item['source_hash']]);
+                return $this->mark($item['id'],$changed?'applied':'skipped_changed');
+            }
             if($current['translatedText']===null)return $this->mark($item['id'],'skipped_changed','null_translation_excluded');
             if(!emptyTranslation($current['translatedText']))return $this->mark($item['id'],$current['translatedText']===$item['proposed_text']?'applied':'preserved');
             $peers=$this->peers($item);

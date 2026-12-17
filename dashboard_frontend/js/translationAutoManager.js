@@ -17,10 +17,50 @@
         var missingGeneration = 0, lastRunState;
         var timer, posting = false, enabled = false, resumable = false, runId = null, requestGeneration = 0;
         var activePollMilliseconds = 2500, checkingWorker = false, interruptionCandidate = null, pollSequence = 0;
+        var dictionary = window.translationDictionaryTable, selectedButton = document.getElementById('translation-auto-selected');
+        var selectionNote = document.getElementById('translation-auto-selection-note');
+        var submitted = null, readingResults = false;
+        // A page reload can reconnect to the worker and refresh these rows when it finishes.
+        var storageKey = 's4c.translation.selection:' + location.pathname;
+        function rememberSelection(value) {
+            submitted = value;
+            try {
+                if (value) sessionStorage.setItem(storageKey, JSON.stringify(value));
+                else sessionStorage.removeItem(storageKey);
+            } catch (ignore) { /* Tracking in memory still works when storage is disabled. */ }
+        }
+        try {
+            var saved = JSON.parse(sessionStorage.getItem(storageKey));
+            if (dictionary && saved && /^[a-f0-9]{32}$/.test(saved.key) && Array.isArray(saved.ids) && saved.ids.length)
+                submitted = saved;
+        } catch (ignore) { /* No saved selection for this tab. */ }
+        function note(message) {
+            if (selectionNote) { selectionNote.textContent = message; selectionNote.hidden = !message; }
+        }
+        function updateSelectionButton() {
+            if (dictionary) dictionary.setAvailable(!button.disabled && !resumable && !posting && !submitted);
+        }
+        function refreshSelection(data) {
+            if (!submitted || readingResults) return;
+            if (data.run && data.run.id === submitted.runId && (data.busy || data.resumable || checkingWorker)) return;
+            var selection = submitted;
+            readingResults = true;
+            api({action: 'selection_results', request_key: selection.key, ids: selection.ids}).then(function (reply) {
+                if (reply.active) { selection.runId = reply.run_id; return; }
+                var accepted = !!reply.run_id;
+                dictionary.applyResults(selection.ids, reply.rows, accepted);
+                var queued = reply.queued;
+                note(accepted ? 'Selected: ' + selection.ids.length + '. Queued for translation: ' + queued +
+                    '. Skipped before launch: ' + (selection.ids.length - queued) + '.' : 'Selection was not started. Check the service status and retry.');
+                rememberSelection(null);
+            }).catch(function () {
+                note('Could not refresh the selected rows. Retrying on the next status check.');
+            }).finally(function () { readingResults = false; updateSelectionButton(); });
+        }
         button.disabled = true;
         function api(body) {
             var controller = new AbortController();
-            var timeout = setTimeout(function () { controller.abort(); }, body.action === 'start' ? 20000 : 10000);
+            var timeout = setTimeout(function () { controller.abort(); }, (body.action === 'start' || body.action === 'start_selected') ? 20000 : 10000);
             return fetch(panel.getAttribute('data-endpoint') || 'translationauto.php', {
                 method: 'POST', credentials: 'same-origin', signal: controller.signal,
                 headers: {'Content-Type': 'application/json', 'X-S4C-Translation-Registration': '1',
@@ -76,16 +116,19 @@
             if (lastRunState !== undefined && lastRunState !== runState && data.busy !== true && !checkingWorker) refreshMissing();
             lastRunState = runState;
             enabled = data.enabled === true;
+            if (dictionary && data.max_items) dictionary.setLimit(data.max_items);
             resumable = data.resumable === true && !checkingWorker;
             runId = data.run ? data.run.id : null;
             button.disabled = posting || !enabled || data.busy === true || checkingWorker;
             button.textContent = resumable ? 'Resume translation' : 'Translate missing texts';
             language.disabled = button.disabled || resumable;
+            updateSelectionButton();
+            refreshSelection(data);
             if (reset) {
                 reset.hidden = !enabled || !resumable;
                 reset.disabled = posting || button.disabled || !resumable || !runId;
             }
-            if ((resumable || data.busy || checkingWorker) && data.run) { language.value = (data.run.languages || []).length === 1 ? data.run.languages[0] : ''; }
+            if (!submitted && (resumable || data.busy || checkingWorker) && data.run) { language.value = (data.run.languages || []).length === 1 ? data.run.languages[0] : ''; }
             while (results.firstChild) results.removeChild(results.firstChild);
             if (!enabled) {
                 if (logState) logState.textContent = 'Disabled';
@@ -128,7 +171,7 @@
                     results.appendChild(li);
                 });
             } else {
-                text = 'Ready. Only missing translations are processed.';
+                text = 'Ready. Start a missing-text run or check dictionary rows to translate.';
                 if (logState) logState.textContent = 'Ready';
             }
             status.textContent = text;
@@ -147,14 +190,16 @@
                 if (generation !== requestGeneration || sequence !== pollSequence) return;
                 checkingWorker = false; interruptionCandidate = null;
                 button.disabled = true; language.disabled = true;
+                updateSelectionButton();
                 if (reset) reset.disabled = true;
-                if (logState) logState.textContent = 'Status unavailable';
-                status.textContent = 'Translation status unavailable. Check your session and the service configuration.';
+                var configMessage = panel.getAttribute('data-config-message');
+                if (logState) logState.textContent = configMessage ? 'Configuration error' : 'Status unavailable';
+                status.textContent = configMessage || 'Translation status unavailable. Check your session and the service configuration.';
                 schedule(false);
             });
         }
-        button.addEventListener('click', function () {
-            if (button.disabled) return;
+        function start(ids) {
+            if (button.disabled || (ids && (!ids.length || submitted || resumable))) return;
             var bytes = new Uint8Array(16); window.crypto.getRandomValues(bytes);
             var key = Array.prototype.map.call(bytes, function (b) {return ('0' + b.toString(16)).slice(-2);}).join('');
             requestGeneration++;
@@ -163,20 +208,39 @@
             if (log) log.open = true;
             if (logState) logState.textContent = 'Starting…';
             status.textContent = 'Starting translation…';
-            api({action: 'start', mode: 'apply',
-                languages: language.value ? [language.value] : [], request_key: key})
-                .then(function (data) { posting = false; render(data); schedule(data.busy || checkingWorker); })
-                .catch(function () {
-                    posting = false;
-                    status.textContent = 'Could not confirm the start. Checking the server status…';
-                    poll();
-                });
+            var body = {action: 'start', mode: 'apply', request_key: key};
+            if (ids) {
+                rememberSelection({key: key, ids: ids, runId: null});
+                body.action = 'start_selected'; body.ids = ids;
+                note('');
+            } else body.languages = (resumable && submitted) ? [] : (language.value ? [language.value] : []);
+            updateSelectionButton();
+            api(body).then(function (data) {
+                if (ids && data.selection_accepted === false) {
+                    rememberSelection(null);
+                    note('Another translation run already exists. Your selection has been kept.');
+                } else if (ids && data.selection_run_id) {
+                    submitted.runId = data.selection_run_id;
+                    rememberSelection(submitted);
+                }
+                posting = false; render(data); schedule(data.busy || checkingWorker);
+            }).catch(function () {
+                posting = false;
+                status.textContent = 'Could not confirm the start. Checking the server status…';
+                poll();
+            });
+        }
+        button.addEventListener('click', function () { start(null); });
+        if (selectedButton && dictionary) selectedButton.addEventListener('click', function (event) {
+            event.stopPropagation();
+            if (!selectedButton.disabled) start(dictionary.ids());
         });
         if (reset) reset.addEventListener('click', function () {
             if (posting || reset.disabled || !resumable || !runId) return;
             requestGeneration++;
             posting = true; reset.disabled = true; button.disabled = true; language.disabled = true; clearTimeout(timer);
             if (log) log.open = true;
+            updateSelectionButton();
             if (logState) logState.textContent = 'Resetting…';
             status.textContent = 'Resetting pending translation…';
             api({action: 'reset', run_id: runId})

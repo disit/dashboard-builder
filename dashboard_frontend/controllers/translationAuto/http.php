@@ -123,8 +123,19 @@ POWERSHELL;
 function handleRequest(Repository $repository,array $config,array $identity,array $body,?callable $launcher=null,?callable $tokenProvider=null) {
     $action=$body['action'] ?? '';
     if($action==='missing')return ['missing'=>$repository->missingTranslations()];
-    if($action==='status')return ['enabled'=>$config['enabled']]+$repository->status();
-    if(!in_array($action,['start','reset'],true) || !$config['enabled'])throw new \InvalidArgumentException('automatic_translation_disabled_or_invalid_action');
+    if($action==='status')return ['enabled'=>$config['enabled'],'max_items'=>$config['max_items']]+$repository->status();
+    $selected=$action==='start_selected' || $action==='selection_results';
+    if($selected){
+        $ids=$body['ids'] ?? null;
+        if(!is_array($ids) || !$ids || count($ids)>$config['max_items'] || array_values($ids)!==$ids)
+            throw new \InvalidArgumentException('invalid_selection');
+        foreach($ids as $id)if(!is_int($id) || $id<1)throw new \InvalidArgumentException('invalid_selection');
+        $ids=array_values(array_unique($ids,SORT_NUMERIC));
+        if(!is_string($body['request_key'] ?? null) || !preg_match('/^[a-f0-9]{32}$/D',$body['request_key']))
+            throw new \InvalidArgumentException('invalid_request');
+        if($action==='selection_results')return $repository->selectionResults($body['request_key'],$ids);
+    }
+    if(!in_array($action,['start','start_selected','reset'],true) || !$config['enabled'])throw new \InvalidArgumentException('automatic_translation_disabled_or_invalid_action');
     if($action==='reset'){
         if(!is_int($body['run_id'] ?? null) || $body['run_id']<1)throw new \InvalidArgumentException('invalid_request');
         return ['enabled'=>true,'reset'=>$repository->resetPendingRun($body['run_id'])]+$repository->status();
@@ -134,8 +145,10 @@ function handleRequest(Repository $repository,array $config,array $identity,arra
     $languages=$body['languages'] ?? [];$map=$repository->languages($config);
     if(!is_array($languages) || count($languages)>count($map) || array_values($languages)!==$languages)throw new \InvalidArgumentException('invalid_languages');
     foreach($languages as $language)if(!is_string($language) || !isset($map[$language]))throw new \InvalidArgumentException('invalid_languages');
-    $reserved=$repository->claimManualLaunch($identity['username'],$mode,$languages,$config,$body['request_key']);
-    if(!$reserved['busy']){
+    if($selected && $languages)throw new \InvalidArgumentException('invalid_languages');
+    $reserved=$selected?$repository->claimSelectedLaunch($identity['username'],$ids,$config,$body['request_key']):
+        $repository->claimManualLaunch($identity['username'],$mode,$languages,$config,$body['request_key']);
+    if(!$reserved['busy'] && empty($reserved['empty_selection'])){
         try{
             if(!$tokenProvider)throw new \RuntimeException('session_authentication_required');
             $token=$tokenProvider();
@@ -150,7 +163,9 @@ function handleRequest(Repository $repository,array $config,array $identity,arra
             throw new \RuntimeException('manual_translation_start_failed');
         }
     }
-    return ['enabled'=>true,'already_running'=>$reserved['busy'],'resumed'=>$reserved['resumed'] ?? false]+$repository->status();
+    $selection=$selected?['selection_accepted'=>($reserved['run']['request_key'] ?? null)===$body['request_key'],
+        'selection_run_id'=>(int)($reserved['run']['id'] ?? 0)]:[];
+    return $selection+['enabled'=>true,'already_running'=>$reserved['busy'],'resumed'=>$reserved['resumed'] ?? false]+$repository->status();
 }
 
 function launchAccessToken(array &$session,array $base,array $config,?callable $transport=null) {

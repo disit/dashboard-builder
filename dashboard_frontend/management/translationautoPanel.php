@@ -3,8 +3,17 @@
 if(($_SESSION['loggedRole'] ?? '')!=='RootAdmin')return;
 require_once __DIR__.'/../controllers/translationAuto/policy.php';
 if(!isset($_SESSION['translationAutoCsrf']))$_SESSION['translationAutoCsrf']=bin2hex(random_bytes(32));
+$translationAutoConfigMessage='';
 try{$translationAutoSettings=\S4C\TranslationAuto\settings();$includeEnglish=$translationAutoSettings['include_english'];}
-catch(Throwable $e){$includeEnglish=true;}
+catch(Throwable $e){
+    $includeEnglish=true;
+    $translationAutoConfigMessage='Check the automatic translation settings for the active profile and the PHP error log.';
+    if($e->getMessage()==='invalid_translation_api_url'){
+        $source=getenv('DBB_TRANSLATIONAUTOAPIURL')!==false ? 'DBB_TRANSLATIONAUTOAPIURL'
+            : 'translationAutoApiUrl'.(in_array($activeEnv ?? null,['dev','test','prod'],true)?'['.$activeEnv.']':'').' in translationAuto.ini';
+        $translationAutoConfigMessage='Check '.$source.'. It must be a complete HTTPS URL.';
+    }
+}
 $translationAutoLanguages=\S4C\TranslationAuto\languageMap($localizations,$includeEnglish);
 ?>
 <style>
@@ -113,6 +122,19 @@ $translationAutoLanguages=\S4C\TranslationAuto\languageMap($localizations,$inclu
     overflow-wrap: anywhere;
     scrollbar-gutter: stable;
 }
+#value_table .dictionary-translate {
+    text-align: center;
+    padding-left: 5px;
+    padding-right: 5px;
+}
+#translation-auto-selected { white-space: nowrap; padding-left: 6px; padding-right: 6px; }
+#value_table .dictionary-translate small {
+    display: block;
+    max-width: 9ch;
+    margin: 0 auto;
+    white-space: normal;
+    overflow-wrap: anywhere;
+}
 #translation-auto-status { margin: 0 0 10px; }
 #translation-auto-results { margin-bottom: 0; padding-left: 20px; }
 #translation-auto-missing { margin: 0 0 14px; }
@@ -127,6 +149,9 @@ $translationAutoLanguages=\S4C\TranslationAuto\languageMap($localizations,$inclu
 #translation-auto-missing-updated { display: block; margin: 6px 0; }
 </style>
 <div id="translation-auto" data-endpoint="../management/translationauto.php"
+     data-targets="<?= htmlspecialchars(json_encode(array_keys(\S4C\TranslationAuto\languageMap($localizations))),ENT_QUOTES,'UTF-8') ?>"
+     data-config-message="<?= htmlspecialchars($translationAutoConfigMessage,ENT_QUOTES,'UTF-8') ?>"
+     <?php if(isset($translationAutoSettings['max_items'])): ?>data-max-items="<?= (int)$translationAutoSettings['max_items'] ?>"<?php endif; ?>
      data-csrf="<?= htmlspecialchars($_SESSION['translationAutoCsrf'],ENT_QUOTES,'UTF-8') ?>"
      style="padding:15px;border:1px solid #000">
     <div class="translation-auto-controls">
@@ -162,10 +187,11 @@ $translationAutoLanguages=\S4C\TranslationAuto\languageMap($localizations,$inclu
                 <small id="translation-auto-missing-updated"></small>
             </details>
             <p id="translation-auto-status">Checking translation service…</p>
+            <p id="translation-auto-selection-note" role="status" hidden></p>
             <ul id="translation-auto-results"></ul>
         </div>
     </details>
-    <small>Only empty translations are filled. Existing translations are preserved.
-        <a href="">Refresh dictionary after completion</a></small>
+    <small>Translate missing texts fills empty entries. Translate (N) can replace existing translations in the checked rows. Selected rows update when the run finishes.
+        <a href="">Refresh entire dictionary</a></small>
 </div>
 <script src="../js/translationAutoManager.js?v=<?= (int)filemtime(__DIR__.'/../js/translationAutoManager.js') ?>" defer></script>

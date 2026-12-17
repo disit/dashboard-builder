@@ -99,7 +99,7 @@ function settings(?array $values=null) {
     if($config['php_binary']==='auto')$config['php_binary']=automaticPhpBinary();
     if(($config['enabled'] || $config['api_url']!=='') &&
         (parse_url($config['api_url'],PHP_URL_SCHEME)!=='https' || !parse_url($config['api_url'],PHP_URL_HOST)))
-        throw new \RuntimeException('invalid_translation_configuration');
+        throw new \RuntimeException('invalid_translation_api_url');
     return $config;
 }
 

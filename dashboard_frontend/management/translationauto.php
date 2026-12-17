@@ -21,17 +21,19 @@ try {
 
     if(!$identity){session_write_close();http_response_code(403);echo '{"error":"authorization_required"}';exit;}
     $translationAutoLogContext['requested_by']=$identity['username'];
-    if((int)($_SERVER['CONTENT_LENGTH'] ?? 0)>4096)throw new InvalidArgumentException('request_too_large');
-    $raw=file_get_contents('php://input',false,null,0,4097);
-    if(strlen($raw)>4096)throw new InvalidArgumentException('request_too_large');
+    $config=settings($base);
+    // Allow one JSON integer per selected row, plus the small request envelope.
+    $limit=4096+min($config['max_items'],intdiv(PHP_INT_MAX-4097,21))*21;
+    if((int)($_SERVER['CONTENT_LENGTH'] ?? 0)>$limit)throw new InvalidArgumentException('request_too_large');
+    $raw=file_get_contents('php://input',false,null,0,$limit+1);
+    if(strlen($raw)>$limit)throw new InvalidArgumentException('request_too_large');
     $body=json_decode($raw,true);
     if(!is_array($body))throw new InvalidArgumentException('invalid_request');
-    $translationAutoLogContext['action']=in_array($body['action'] ?? null,['status','missing','start','reset'],true)?$body['action']:'unknown';
-    $config=settings($base);
+    $translationAutoLogContext['action']=in_array($body['action'] ?? null,['status','missing','start','start_selected','selection_results','reset'],true)?$body['action']:'unknown';
     $translationAutoLogContext['auth_mode']=$config['auth_mode'];
     // Disabled installations can open the manager before applying the optional migration.
     if(!$config['enabled'] && ($body['action'] ?? '')==='status'){session_abort();echo '{"enabled":false,"busy":false,"run":null}';exit;}
-    if(in_array($body['action'] ?? '',['status','missing'],true))session_abort();
+    if(in_array($body['action'] ?? '',['status','missing','selection_results'],true))session_abort();
     $provider=function()use($base,$config){return \S4C\TranslationAuto\launchAccessToken($_SESSION,$base,$config);};
     echo json_encode(handleRequest(new Repository($base),$config,$identity,$body,null,$provider),JSON_UNESCAPED_UNICODE);
 } catch(InvalidArgumentException $e) {
