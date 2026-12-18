@@ -53,6 +53,17 @@ if(isset($_GET['url'])) {
 }
 
 if(isset($apiUrl)) {
+  if(substr($apiUrl,0,7)!='http://' && substr($apiUrl,0,8)!='https://') {
+    error_log("ERROR superServiceMapProxy invalid url $apiUrl");
+    return;
+  }
+  if(isset($forceSuperServiceMapPrefix) && $forceSuperServiceMapPrefix=="true") {
+    if(substr($apiUrl,0,strlen($superServiceMapUrlPrefix))!=$superServiceMapUrlPrefix) {
+      error_log("ERROR superServiceMapProxy not valid $apiUrl prefix");
+      return;
+    }
+  }
+      
   $options = array(
       'http' => array(
           'method' => 'GET',

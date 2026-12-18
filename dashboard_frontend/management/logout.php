@@ -62,8 +62,9 @@ if (isset($_SESSION['loggedRole']) || isset($_SESSION['refreshToken'])) {
     $oidc->signOut($idToken, $newLocation);
   } else if (isset($refreshToken)) {
     $tkn = $oidc->refreshToken($refreshToken);
-    //Dev'essere assoluto, visto con Piero
-    $oidc->signOut($tkn->id_token, $newLocation);
+    if(isset($tkn->id_token)) {
+      $oidc->signOut($tkn->id_token, $newLocation);
+    }
   } else {
     //c'e' sessione attiva ma non ha refreshToken ne idToken
     //$oidc->signOut("", $newLocation); //funziona solo su keycloak vecchio
@@ -71,7 +72,7 @@ if (isset($_SESSION['loggedRole']) || isset($_SESSION['refreshToken'])) {
 
   header("Location: " . $newLocation);
 } else {
-  //header("Location: " . $newLocation);
-  $oidc->signOut("", $newLocation);
+  header("Location: " . $newLocation);
+  //$oidc->signOut("", $newLocation);
 }
 
